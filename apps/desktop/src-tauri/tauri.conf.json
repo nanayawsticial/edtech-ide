@@ -39,7 +39,8 @@
     "resources": {
       "bin/arduino-cli.exe": "bin/arduino-cli.exe",
       "bin/LICENSE.txt": "bin/arduino-cli-LICENSE.txt",
-      "arduino-staging/": "arduino-staging/"
+      "arduino-staging/": "arduino-staging/",
+      "arduino-libraries/": "arduino-libraries/"
     },
     "windows": {
       "nsis": {

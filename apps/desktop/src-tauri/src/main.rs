@@ -71,6 +71,15 @@ fn arduino_staging_dir(app: &AppHandle) -> Option<PathBuf> {
         .filter(|path| path.exists())
 }
 
+/// Arduino libraries bundled with the installer (the ones the blocks use: displays, sensors,
+/// NeoPixels...), passed to compiles with --libraries. Built by .github/workflows/desktop-app.yml.
+fn arduino_libraries_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .resolve("arduino-libraries", BaseDirectory::Resource)
+        .ok()
+        .filter(|path| path.exists())
+}
+
 /// The app's own Arduino data folder (boards platforms and their indexes). Kept apart from the
 /// shared Arduino15 folder: the Arduino IDE often fills that with ESP32, RP2040 and other
 /// platforms (gigabytes), and arduino-cli loads every installed platform on each compile, which
@@ -262,17 +271,19 @@ fn compile_blocking(
             }
         }
 
-        let output = run_cli(
-            app,
-            &[
-                "compile".to_string(),
-                "--fqbn".to_string(),
-                fqbn.to_string(),
-                "--build-path".to_string(),
-                build_dir.to_string_lossy().into_owned(),
-                sketch_dir.to_string_lossy().into_owned(),
-            ],
-        )?;
+        let mut args = vec![
+            "compile".to_string(),
+            "--fqbn".to_string(),
+            fqbn.to_string(),
+            "--build-path".to_string(),
+            build_dir.to_string_lossy().into_owned(),
+        ];
+        if let Some(libraries) = arduino_libraries_dir(app) {
+            args.push("--libraries".to_string());
+            args.push(libraries.to_string_lossy().into_owned());
+        }
+        args.push(sketch_dir.to_string_lossy().into_owned());
+        let output = run_cli(app, &args)?;
         let hex = if output.code == 0 {
             fs::read_to_string(build_dir.join(format!("{name}.ino.hex"))).ok()
         } else {

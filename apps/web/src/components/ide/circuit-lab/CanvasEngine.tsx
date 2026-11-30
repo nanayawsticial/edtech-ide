@@ -7,6 +7,7 @@ import GridLayer from './GridLayer';
 import InteractionLayer from './InteractionLayer';
 import type { CanvasTransform, MountPreviewState, SceneGraph, WireDraftState, WorldPinNode } from './sceneTypes';
 import WireEngine from './WireEngine';
+import { canMountToBreadboard } from '@/lib/wiring/breadboardMounting';
 
 // Rendered once: an inline <style> inside the canvas was rewritten on every drag frame, which made
 // the browser re-parse it and restyle every element on the page (thousands of breadboard holes).
@@ -91,6 +92,24 @@ export default function CanvasEngine({
     if (toPin?.componentId) connectedComponentIds.add(toPin.componentId);
   });
 
+  // Parts lying on top of the breadboard without their legs in its holes (for example after a
+  // rotation that does not fit there): drawn as "not plugged in", since they connect to nothing.
+  const breadboardRects = scene.components
+    .filter((node) => node.definition.id === 'BREADBOARD')
+    .map((node) => ({ x: node.position.x, y: node.position.y, width: node.size.width, height: node.size.height }));
+  const looseOnBreadboardIds = new Set<string>();
+  if (breadboardRects.length > 0) {
+    scene.components.forEach((node) => {
+      if (node.definition.id === 'BREADBOARD' || node.isDragging || node.component.mountedPlacement?.mounted) return;
+      if (!canMountToBreadboard(node.definition)) return;
+      const centerX = node.position.x + node.size.width / 2;
+      const centerY = node.position.y + node.size.height / 2;
+      if (breadboardRects.some((rect) => centerX >= rect.x && centerX <= rect.x + rect.width && centerY >= rect.y && centerY <= rect.y + rect.height)) {
+        looseOnBreadboardIds.add(node.id);
+      }
+    });
+  }
+
   const selectedWireId = scene.wires.find((wire) => wire.isSelected)?.id ?? null;
   const hoveredWireId = scene.wires.find((wire) => wire.isHovered)?.id ?? null;
   const svgTransform = `translate(${transform.x}, ${transform.y}) scale(${transform.scale})`;
@@ -128,6 +147,7 @@ export default function CanvasEngine({
               isHovered={node.isHovered}
               isConnected={node.definition.pins.length === 0 || connectedComponentIds.has(node.id)}
               isDragging={node.isDragging}
+              isLooseOnBreadboard={looseOnBreadboardIds.has(node.id)}
             />
           ))}
         </div>

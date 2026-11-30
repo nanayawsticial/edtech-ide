@@ -388,7 +388,7 @@ class I2C:
             raise ValueError("bad SCL pin for I2C%d" % id)
 
     def scan(self):
-        return [0x3C, 0x76]
+        return [0x3C, 0x57, 0x76]
 
 
 class Timer:
@@ -493,6 +493,57 @@ class BME280:
 
 
 module("BME280", BME280=BME280, BME280_I2CADDR=0x76)
+
+
+class MAX30102:
+    """A finger on the sensor with a 72 BPM pulse: 50 infrared and red readings a second (by the
+    fake clock), each heartbeat a short dip, as light is soaked up by the blood it pushes in."""
+
+    SAMPLE_RATE = 50
+    BPM = 72
+
+    def __init__(self, i2c=None, i2c_hex_address=0x57):
+        if i2c is None:
+            raise ValueError("MAX30102 needs i2c=...")
+        self.i2c_address = i2c_hex_address
+        self._next = state["now"]
+        self._ir = []
+        self._red = []
+
+    def setup_sensor(self, *args, **kwargs):
+        self._next = state["now"]
+
+    def set_sample_rate(self, rate):
+        pass
+
+    def set_fifo_average(self, count):
+        pass
+
+    def set_active_leds_amplitude(self, amplitude):
+        pass
+
+    def check(self):
+        import math
+        period = 60.0 / MAX30102.BPM
+        while self._next <= state["now"]:
+            phase = (self._next % period) / period
+            dip = math.exp(-(((phase - 0.15) / 0.06) ** 2))
+            self._ir.append(int(110000 - 900 * dip))
+            self._red.append(int(90000 - 500 * dip))
+            self._next += 1.0 / MAX30102.SAMPLE_RATE
+        return bool(self._ir)
+
+    def available(self):
+        return len(self._red)
+
+    def pop_ir_from_storage(self):
+        return self._ir.pop(0) if self._ir else 0
+
+    def pop_red_from_storage(self):
+        return self._red.pop(0) if self._red else 0
+
+
+module("max30102", MAX30102=MAX30102, MAX30105_PULSE_AMP_MEDIUM=0x7F, MAX3010X_I2C_ADDRESS=0x57)
 
 
 class SH1106_I2C:

@@ -291,6 +291,12 @@ let blockInstructionCount = 0;
   assert.match(LIBRARIES.BME280.content, /^class BME280:/m);
   assert.match(LIBRARIES.SH1106.content, /^class SH1106_I2C\(SH1106\):/m);
   assert.match(LIBRARIES.SH1106.content, /The MIT License/, 'sh1106.py keeps its licence');
+  assert.match(LIBRARIES.BME280.content, /Permission is hereby granted/, 'BME280.py carries its MIT notice');
+  assert.match(LIBRARIES.MAX30102.content, /^class MAX30102\(object\):/m);
+  assert.match(LIBRARIES.MAX30102.content, /^class CircularBuffer\(object\):/m, 'max30102.py includes its circular buffer');
+  assert.doesNotMatch(LIBRARIES.MAX30102.content, /from max30102\./, 'max30102.py does not import its old package');
+  assert.match(LIBRARIES.MAX30102.content, /MIT License/, 'max30102.py keeps its MIT licence');
+  assert.match(LIBRARIES.MAX30102.content, /BSD license/, "max30102.py keeps SparkFun's BSD notice");
   for (const library of Object.values(LIBRARIES)) {
     checkPythonSyntax(library.content, library.fileName);
   }
@@ -349,6 +355,14 @@ const FAKE_PICO_EXPECTATIONS = {
       assert.ok(run.display.includes(line), `the screen should show ${line}`);
     }
     assert.ok(run.display.some((line) => /^H:\d+\.\d\d%$/.test(line)), 'the screen should show the humidity');
+  },
+  'aider-47-heart-rate': (run) => {
+    const readings = [...shown(run, 'class="bpm">(\\d+) BPM<')].map(Number);
+    assert.ok(readings.length > 0, 'the page should show a heart rate once there have been a few beats');
+    // The first beats only set the detector's threshold, so early readings may be a few BPM out.
+    assert.ok(readings.every((bpm) => bpm >= 60 && bpm <= 90), `the fake sensor beats at 72 BPM; the page showed ${readings.join(', ')}`);
+    const settled = readings[readings.length - 1];
+    assert.ok(settled >= 70 && settled <= 74, `the reading should settle on 72 BPM; it ended at ${settled}`);
   },
   'aider-43-motor': (run) => expectLevels(run, '0', { '/on': 0, '/off': 1 }), // active LOW
   'aider-44-button-log': (run) => {
@@ -444,6 +458,8 @@ const FAKE_PICO_FORMS = {
   'aider-52-alarm': ['/?hour=9&minute=0', '/enable', '/', '/', '/'],
   'aider-55-color': ['/?r=255&g=128&b=0'],
   'aider-57-pump': ['/', '/on', '/', '/', '/', '/'],
+  // Ten seconds of page loads: enough heartbeats for a steady reading.
+  'aider-47-heart-rate': ['/', '/', '/', '/', '/', '/'],
 };
 const pages = (run) => run.responses.map((response) => response.text).join('\n');
 /** These requests, in this order (others may come between), leave `pin` at these levels. */

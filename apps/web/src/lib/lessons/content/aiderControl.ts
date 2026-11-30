@@ -32,8 +32,8 @@ import {
   wireStep,
 } from './aiderShared';
 
-// AIDER projects 42-49 (without 47): an OLED dashboard, switching a motor, a pump and a timed
-// relay from a web page, a dimmer, and two loggers. Adapted from the STEMAIDE AIDER student
+// AIDER projects 42-49: an OLED dashboard, switching a motor, a pump and a timed relay from a web
+// page, a dimmer, a heart rate monitor and two loggers. Adapted from the STEMAIDE AIDER student
 // manuals; see aiderShared.ts for the corrections every program shares.
 //
 // Corrections to single manuals:
@@ -47,7 +47,9 @@ import {
 // - 46: the page refreshed its own address, /?duration=30, every second, which restarted the timer
 //   for ever; and the relay only switched off when someone had the page open. A machine.Timer now
 //   switches it off, and the page refreshes to /.
-// - 47 (heart rate) is not here: its code never reads the MAX30102 and always shows 72 BPM.
+// - 47: the manual's code never read the MAX30102 and always showed 72 BPM. This one reads it with
+//   the MIT max30102.py driver, finds each beat in the infrared reading, and keeps measuring between
+//   page requests (the server waits at most 50 ms for a visitor).
 // - 49: readings were only logged when the page loaded; a Timer now logs one every 10 seconds,
 //   timed by the clock from the internet.
 
@@ -790,6 +792,163 @@ const envLogActivity: LessonActivity = {
   wrapUp: 'A periodic Timer keeps logging even when nobody is looking; the page only shows what was logged. Try this next: log every minute instead, and keep 60 readings for an hour of history.',
 };
 
+const MAX30102_PART = { type: 'MAX30102', label: 'MAX30102 heart rate sensor module', count: 1 };
+
+const HEART_RATE_CODE = String.raw`import network
+import socket
+import time
+from machine import Pin, I2C
+import max30102
+
+${WIFI_JOIN}
+
+# ==================== SENSOR SETUP ====================
+i2c = I2C(0, sda=Pin(8), scl=Pin(9), freq=400000)
+sensor = max30102.MAX30102(i2c=i2c)
+if sensor.i2c_address not in i2c.scan():
+    print("MAX30102 not found: check the four wires (SDA to GP8, SCL to GP9)")
+    raise SystemExit
+sensor.setup_sensor()
+sensor.set_sample_rate(400)
+sensor.set_fifo_average(8)  # 400 readings a second averaged 8 at a time: 50 a second
+sensor.set_active_leds_amplitude(max30102.MAX30105_PULSE_AMP_MEDIUM)
+
+MS_PER_SAMPLE = 20    # 50 readings a second: each one is 20 milliseconds after the last
+FINGER_LEVEL = 50000  # the infrared reading is far higher with a finger on the sensor
+baseline = 0          # slow average of the reading: its level without the pulse
+peak = 0              # how big the recent beats were
+above = False         # in the middle of a beat
+samples = 0           # readings so far: they time the beats exactly
+last_beat = 0         # the reading the last beat started at
+intervals = []        # milliseconds between the last few beats
+bpm = 0
+finger = False
+
+def measure():
+    """Reads the new samples and updates bpm"""
+    global baseline, peak, above, samples, last_beat, intervals, bpm, finger
+    sensor.check()
+    while sensor.available():
+        ir = sensor.pop_ir_from_storage()
+        sensor.pop_red_from_storage()
+        samples += 1
+        finger = ir > FINGER_LEVEL
+        if not finger:
+            baseline, peak, intervals, bpm = 0, 0, [], 0
+            continue
+        if baseline == 0:
+            baseline = ir
+        baseline = baseline * 0.97 + ir * 0.03
+        # Each heartbeat pushes blood into the finger, which soaks up infrared light: the reading dips
+        pulse = baseline - ir
+        peak = max(peak * 0.99, pulse)
+        if not above and pulse > peak * 0.5 and pulse > 20:
+            above = True
+            gap = (samples - last_beat) * MS_PER_SAMPLE
+            last_beat = samples
+            if 330 < gap < 1500:  # between 40 and 180 beats a minute
+                intervals = (intervals + [gap])[-5:]
+                bpm = round(60000 * len(intervals) / sum(intervals))
+        elif above and pulse < peak * 0.2:
+            above = False
+
+# ==================== WEB PAGE ====================
+def web_page():
+    if not finger:
+        reading = "Place your finger on the sensor"
+    elif bpm == 0:
+        reading = "Measuring... keep still"
+    else:
+        reading = f"{bpm} BPM"
+
+    html = f"""<!DOCTYPE html>
+<html>
+<head>
+    <title>Heart Rate</title>
+    <meta http-equiv="refresh" content="2">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+        body {{font-family: Arial; text-align: center; padding: 30px;}}
+        .bpm {{font-size: 48px; color: #e11d48; margin: 30px;}}
+    </style>
+</head>
+<body>
+    <h1>❤️ Heart Rate Monitor</h1>
+    <div class="bpm">{reading}</div>
+    <p>Rest a fingertip lightly on the sensor and keep still.</p>
+</body>
+</html>"""
+    return html
+
+# ==================== WEB SERVER ====================
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # lets the server restart straight away
+s.bind(('0.0.0.0', 80))
+s.listen(5)
+s.settimeout(0.05)  # wait for a visitor at most 50 ms, then go back to measuring
+
+print("Heart rate monitor running! Open the IP address above in a browser")
+last_print = 0
+
+while True:
+    measure()
+    if bpm and bpm != last_print:
+        print("Heart rate:", bpm, "BPM")
+        last_print = bpm
+    try:
+        conn, addr = s.accept()
+    except OSError:
+        continue  # nobody asked for the page: keep measuring
+    try:
+        conn.settimeout(2)
+        conn.recv(1024)
+        conn.send('HTTP/1.1 200 OK\r\n')
+        conn.send('Content-Type: text/html; charset=utf-8\r\n')
+        conn.send('Connection: close\r\n\r\n')
+        conn.sendall(web_page())
+    except OSError as error:
+        print("Connection problem:", error)
+    conn.close()
+`;
+
+const heartRateActivity: LessonActivity = {
+  id: 'aider-47-heart-rate',
+  title: 'Measure your heart rate',
+  goal: 'Read your pulse with the MAX30102 sensor and show your heart rate, in beats per minute, on a web page.',
+  realWorld: 'Fitness watches and the clip a nurse puts on your finger work the same way: they shine light into your skin and watch it change with every heartbeat.',
+  parts: [PICO, MAX30102_PART, BREADBOARD, jumpers(4), USB, WIFI],
+  onRealHardware: true,
+  steps: [
+    libraryStep('MAX30102', 'MAX30102'),
+    wireStep(
+      'build',
+      'Connect the MAX30102',
+      'Put the MAX30102 module on the breadboard. Connect its VIN to 3V3 (pin 36 on the Pico), GND to GND (pin 38), SDA to GP8 (pin 11) and SCL to GP9 (pin 12).',
+      'SDA carries the data and SCL the clock: together they are the I2C bus. Use 3V3, not VBUS (5 V). The module\'s INT pin is not needed.'
+    ),
+    pasteCodeStep(
+      HEART_RATE_CODE,
+      [
+        importsDriver('max30102'),
+        i2cOnGp8Gp9,
+        code(String.raw`pop_ir_from_storage\(\)`, 'Reads the infrared light'),
+        code(String.raw`60000\s*\*`, 'Works out beats per minute from the time between beats'),
+        servesOnPort80,
+      ],
+      'joins your Wi-Fi network, reads the sensor 50 times a second, finds each heartbeat, and serves a page with your heart rate'
+    ),
+    credentialsStep(),
+    uploadStep(),
+    openPageStep(
+      'Open the Pico\'s IP address on a phone on the same Wi-Fi network. Rest a fingertip lightly on the sensor (the red light) and keep still: after a few seconds the page shows your heart rate, and the Terminal prints it too.',
+      'Press lightly: pressing hard squeezes the blood out and hides the pulse. Moving your finger gives wrong readings for a few seconds. If the Terminal says the MAX30102 was not found, check the four wires, especially SDA and SCL.'
+    ),
+  ],
+  solutionCode: HEART_RATE_CODE,
+  observe: 'With a finger resting on the sensor, the page shows a heart rate between about 60 and 100 BPM, and it changes as you breathe and move.',
+  wrapUp: 'The sensor never measures beats directly: the program finds them in a stream of light readings and times the gaps between them. Try this next: count your pulse at your wrist for 15 seconds, multiply by 4, and compare.',
+};
+
 // --- Lessons ----------------------------------------------------------------------------------
 
 export const oledDashboardLesson = aiderLesson('iot-dashboard-oled', 'IoT Dashboard OLED', 42, dashboardActivity);
@@ -797,5 +956,6 @@ export const motorControlLesson = aiderLesson('online-motor-control', 'Online Mo
 export const buttonLoggerLesson = aiderLesson('wi-fi-button-logger', 'Wi-Fi Button Logger', 44, buttonLogActivity);
 export const ledBrightnessLesson = aiderLesson('web-led-brightness', 'Web LED Brightness', 45, brightnessActivity);
 export const timerSwitchLesson = aiderLesson('cloud-timer-switch', 'Cloud Timer Switch', 46, timerActivity);
+export const heartRateLesson = aiderLesson('wi-fi-heart-rate-monitor', 'Wi-Fi Heart Rate Monitor', 47, heartRateActivity);
 export const irrigationLesson = aiderLesson('remote-irrigation-control', 'Remote Irrigation Control', 48, irrigationActivity);
 export const environmentLoggerLesson = aiderLesson('environmental-data-logger', 'Environmental Data Logger', 49, envLogActivity);

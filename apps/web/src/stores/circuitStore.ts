@@ -12,7 +12,7 @@ import {
 } from '@/contexts/CircuitContext';
 import { getNetFromNodeId, getNetToNodeId } from '@/lib/circuit/netData';
 import type { MountedPlacement } from '@/lib/wiring/mountingTypes';
-import { createMountedPlacement, getBreadboardMountPreview } from '@/lib/wiring/breadboardMounting';
+import { createMountedPlacement, findNearbyBreadboardMount } from '@/lib/wiring/breadboardMounting';
 import { getBoardNodePrefix, parseBoardNodeId } from '@/lib/wiring/boardNodes';
 import { isBreadboardNodeId } from '@/lib/wiring/breadboardModel';
 import { normalizeComponentType } from '@/lib/wiring/componentDefinitions';
@@ -386,15 +386,17 @@ export const useCircuitStore = create<CircuitStore>((set) => ({
 
         const nextRotation = ((((component.rotation || 0) + 90 * direction) % 360) + 360) % 360;
         if (component.mountedPlacement?.mounted) {
-          const preview = getBreadboardMountPreview(
+          // Stays plugged in at the nearest holes that fit it the new way round (often the same
+          // spot, or one hole over).
+          const preview = findNearbyBreadboardMount(
             component,
             { x: component.x, y: component.y, rotation: nextRotation },
             state.components
           );
 
-          // Turned this way it doesn't fit the holes here: it still turns, and comes out of the
-          // breadboard (unplugged) until it is dragged onto holes that fit. Ignoring the key
-          // made rotating a mounted part look broken.
+          // No holes nearby fit it this way round: it still turns, and comes out of the breadboard
+          // (drawn as unplugged) until it is dragged onto holes that fit. Ignoring the key made
+          // rotating a mounted part look broken.
           if (!preview?.isValid) {
             didChange = true;
             return { ...component, rotation: nextRotation, mountedPlacement: null };

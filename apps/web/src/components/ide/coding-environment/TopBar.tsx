@@ -108,7 +108,7 @@ export default function CodingEnvironmentTopBar({
               <span className='rounded-full border border-white/10 bg-white/[0.04] px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-300'>
                 {boardName}
               </span>
-              {saveStatusText ? <span className={`rounded-full border px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.16em] ${saveStatusClass}`}>{saveStatusText}</span> : null}
+              {saveStatusText ? <span className={`hidden rounded-full border px-3 py-2 min-[1440px]:inline-flex text-[11px] font-semibold uppercase tracking-[0.16em] ${saveStatusClass}`}>{saveStatusText}</span> : null}
           </div>
 
           <nav aria-label='Project steps' className='mx-auto flex items-center gap-1 rounded-[16px] border border-white/10 bg-white/[0.04] p-1.5'>
@@ -149,6 +149,7 @@ export default function CodingEnvironmentTopBar({
               backFallbackHref="/dashboard"
               variant="inverse"
               size="sm"
+              labelClassName="hidden min-[1440px]:inline"
               buttonClassName="min-h-11 rounded-[16px] border-white/10 bg-white/[0.04] px-4 py-2 text-sm text-white hover:border-white/16 hover:bg-white/[0.08] hover:text-white"
             />
             <Button
@@ -156,12 +157,14 @@ export default function CodingEnvironmentTopBar({
               icon={<Save size={16} />}
               onClick={onSaveProject}
               disabled={isSaving}
+              title='Save (Ctrl+S)'
               className='min-h-11 rounded-[16px] border-white/10 bg-white/[0.04] px-4 py-2 text-sm text-white hover:border-white/16 hover:bg-white/[0.08] hover:text-white'
             >
-              {isSaving ? 'Saving...' : 'Save'}
+              <span className='hidden min-[1440px]:inline'>{isSaving ? 'Saving...' : 'Save'}</span>
             </Button>
             <MenuButton
               label='More'
+              labelClassName='hidden min-[1440px]:inline'
               icon={<MoreHorizontal size={16} aria-hidden='true' />}
               className='inline-flex min-h-11 items-center gap-2 rounded-[16px] border border-white/10 bg-white/[0.04] px-4 py-2 text-sm font-semibold text-white transition-colors hover:border-white/16 hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300/50'
               items={[

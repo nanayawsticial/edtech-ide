@@ -704,6 +704,38 @@ export function getBreadboardMountPreview(
   };
 }
 
+/**
+ * After a plugged-in part is rotated, the holes under its legs change. Looks for the nearest spot,
+ * within three holes of where it is, where it fits plugged in the new way round, so rotating keeps
+ * it in the breadboard. Null when no nearby spot fits (it then comes out of the breadboard).
+ */
+export function findNearbyBreadboardMount(
+  component: Pick<ComponentData, 'id' | 'type'>,
+  placement: CandidatePlacement,
+  components: ComponentData[],
+  maxSteps = 3
+): BreadboardMountPreview | null {
+  const offsets: Array<[number, number]> = [];
+  for (let dx = -maxSteps; dx <= maxSteps; dx += 1) {
+    for (let dy = -maxSteps; dy <= maxSteps; dy += 1) {
+      offsets.push([dx, dy]);
+    }
+  }
+  offsets.sort((a, b) => a[0] * a[0] + a[1] * a[1] - (b[0] * b[0] + b[1] * b[1]));
+
+  for (const [dx, dy] of offsets) {
+    const preview = getBreadboardMountPreview(
+      component,
+      { ...placement, x: placement.x + dx * GRID_PITCH, y: placement.y + dy * GRID_PITCH },
+      components
+    );
+    if (preview?.isValid) {
+      return preview;
+    }
+  }
+  return null;
+}
+
 export function createMountedPlacement(
   componentId: string,
   rotation: number,

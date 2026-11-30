@@ -103,6 +103,39 @@ jobs:
           ($core.Name -replace '^avr-(.*)\.tar\.bz2$', '$1') | Set-Content -NoNewline "$staging\avr-core-version.txt"
           Get-ChildItem -Recurse $staging | Measure-Object -Sum Length | ForEach-Object { "Bundled cache: {0:N1} MB in {1} files" -f ($_.Sum / 1MB), $_.Count }
 
+      # The Arduino libraries the blocks use (displays, sensors, NeoPixels, servo, IR, keypad), so
+      # programs that use them compile offline. The app passes this folder to arduino-cli with
+      # --libraries; libraries a learner installs from the Library Manager still work as before.
+      - name: Bundle the Arduino libraries the blocks use
+        shell: pwsh
+        run: |
+          $cli = (Resolve-Path "apps/desktop/src-tauri/bin/arduino-cli.exe").Path
+          $env:ARDUINO_DIRECTORIES_DATA = "$env:RUNNER_TEMP\arduino-data"
+          $env:ARDUINO_DIRECTORIES_USER = "$env:RUNNER_TEMP\arduino-libs-user"
+          & $cli lib update-index
+          if ($LASTEXITCODE -ne 0) { throw "lib update-index failed" }
+          & $cli lib install "Adafruit NeoPixel" "LiquidCrystal I2C" "Servo" "DHT sensor library" "Adafruit BME280 Library" "Adafruit Unified Sensor" "BH1750" "Adafruit SSD1306" "Adafruit GFX Library" "IRremote" "Keypad"
+          if ($LASTEXITCODE -ne 0) { throw "lib install failed" }
+          $libraries = "apps/desktop/src-tauri/arduino-libraries"
+          New-Item -ItemType Directory -Force $libraries | Out-Null
+          Copy-Item -Recurse -Force "$env:ARDUINO_DIRECTORIES_USER\libraries\*" $libraries
+          # One sketch using every library, compiled through --libraries as the app does.
+          $sketch = "$env:RUNNER_TEMP\KitLibs"
+          New-Item -ItemType Directory -Force $sketch | Out-Null
+          @(
+            '#include <Wire.h>', '#include <Servo.h>', '#include <DHT.h>', '#include <Adafruit_Sensor.h>',
+            '#include <Adafruit_BME280.h>', '#include <BH1750.h>', '#include <Adafruit_GFX.h>', '#include <Adafruit_SSD1306.h>',
+            '#include <LiquidCrystal_I2C.h>', '#include <Adafruit_NeoPixel.h>', '#include <IRremote.hpp>', '#include <Keypad.h>',
+            'Servo servo_9; DHT dht_2(2, DHT11); Adafruit_BME280 bme; BH1750 lightMeter;',
+            'LiquidCrystal_I2C lcd(0x27, 16, 2); Adafruit_NeoPixel pixels_6(8, 6, NEO_GRB + NEO_KHZ800);',
+            'void setup() { servo_9.attach(9); dht_2.begin(); lcd.init(); pixels_6.begin(); IrReceiver.begin(3); }',
+            'void loop() { }'
+          ) | Set-Content "$sketch\KitLibs.ino"
+          $env:ARDUINO_DIRECTORIES_USER = "$env:RUNNER_TEMP\arduino-empty-user"
+          & $cli compile --fqbn arduino:avr:uno --libraries (Resolve-Path $libraries).Path $sketch
+          if ($LASTEXITCODE -ne 0) { throw "test compile with the bundled libraries failed" }
+          Get-ChildItem -Recurse $libraries | Measure-Object -Sum Length | ForEach-Object { "Bundled libraries: {0:N1} MB in {1} files" -f ($_.Sum / 1MB), $_.Count }
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: swatinem/rust-cache@v2

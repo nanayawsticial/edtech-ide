@@ -13,6 +13,7 @@ import {
 import {
   buttonLoggerLesson,
   environmentLoggerLesson,
+  heartRateLesson,
   irrigationLesson,
   ledBrightnessLesson,
   motorControlLesson,
@@ -74,6 +75,7 @@ export const LESSONS: Record<string, Lesson> = Object.fromEntries(
     timerSwitchLesson,
     irrigationLesson,
     environmentLoggerLesson,
+    heartRateLesson,
     smartLightLesson,
     relaySchedulerLesson,
     alarmClockLesson,

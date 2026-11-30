@@ -94,7 +94,7 @@ export function useMicroPythonInstall({ addMessage, transport }: UseMicroPythonI
         fileArray: [{ data: image, address: firmware.address }],
         flashMode: 'keep',
         flashFreq: 'keep',
-        flashSize: 'keep',
+        flashSize: firmware.flashSize,
         eraseAll: true,
         compress: true,
         reportProgress: (_index, written, total) => {
@@ -122,7 +122,7 @@ export function useMicroPythonInstall({ addMessage, transport }: UseMicroPythonI
       if (message.startsWith('WRONG_CHIP:')) {
         addMessage(
           'error',
-          `This board has a ${message.slice('WRONG_CHIP:'.length)} chip, not a plain ESP32, so this MicroPython does not fit it. Check the board picked in the board menu.`,
+          `This board has a ${message.slice('WRONG_CHIP:'.length)} chip, not the ${firmware.chipFamily} this MicroPython is for. Check the board picked in the board menu.`,
         );
       } else {
         addMessage('error', explainInstallError(message));

@@ -18,6 +18,8 @@ type MenuButtonProps = {
   items: MenuButtonItem[];
   className?: string;
   menuClassName?: string;
+  /** Classes for the button's words, e.g. to hide them on narrow screens (the icon stays). */
+  labelClassName?: string;
   align?: "start" | "end";
 };
 
@@ -27,7 +29,7 @@ type MenuButtonProps = {
  * Escape closes it and returns focus to the button. Clicking outside also closes it.
  * The menu renders in a portal with fixed positioning so overflow-hidden toolbars can't clip it.
  */
-export function MenuButton({ label, icon, items, className, menuClassName, align = "end" }: MenuButtonProps) {
+export function MenuButton({ label, icon, items, className, menuClassName, labelClassName, align = "end" }: MenuButtonProps) {
   const [open, setOpen] = React.useState(false);
   const [position, setPosition] = React.useState<{ top: number; left?: number; right?: number } | null>(null);
   const rootRef = React.useRef<HTMLDivElement>(null);
@@ -148,9 +150,10 @@ export function MenuButton({ label, icon, items, className, menuClassName, align
         onClick={() => setOpen((value) => !value)}
         onKeyDown={handleButtonKeyDown}
         className={className}
+        title={label}
       >
         {icon}
-        <span>{label}</span>
+        <span className={labelClassName}>{label}</span>
       </button>
       {open && position && typeof document !== "undefined" ? createPortal(
         <div
