@@ -33,7 +33,7 @@ export default function SelectEnvironmentPage() {
   const router = useRouter();
   const { setEnvironment, setPendingProjectIntent } = useBoard();
 
-  const steps = [{ label: "Environment" }, { label: "Mode" }, { label: "Board" }, { label: "Workspace" }];
+  const steps = [{ label: "Environment" }, { label: "Mode" }, { label: "Workspace" }];
   const activeStep = 0;
 
   const handleEnvironmentSelect = (selectedEnvironment: HardwareEnvironment) => {

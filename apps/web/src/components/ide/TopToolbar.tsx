@@ -3,7 +3,6 @@
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronDown,
   Code2,
   Cpu,
   FolderOpen,
@@ -27,6 +26,8 @@ import { fadeInUp } from "@/components/ui/motion";
 import ThemeToggle from '@/components/layout/ThemeToggle';
 import BackHomeButtons from "@/components/layout/BackHomeButtons";
 import WorkspaceStageRail from "./WorkspaceStageRail";
+import BoardMenu from "./BoardMenu";
+import type { BoardKey } from "@/contexts/BoardContext";
 
 export type StudioView = "code" | "circuit";
 
@@ -55,7 +56,7 @@ interface TopToolbarProps {
   onVerify: () => void;
   onUpload: () => void;
   onConnectDevice: () => void;
-  onSelectBoard: () => void;
+  onSelectBoard: (board: BoardKey) => void;
   onSaveProject: () => void;
   onOpenProject: () => void;
   onNewSketch: () => void;
@@ -202,17 +203,14 @@ export default function TopToolbar({
 
             <div className="h-5 w-px bg-[color:var(--ui-border-soft)]" />
 
-            <button
-              type="button"
-              onClick={onSelectBoard}
-              className="flex h-9 items-center gap-1.5 rounded-[10px] border border-[color:var(--ui-border-strong)] bg-[color:var(--ui-surface-elevated)] px-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ui-color-text)] transition-all hover:border-[color:var(--ui-color-primary)]/40 hover:text-[var(--ui-color-primary)]"
-            >
-              <span className="max-w-[140px] truncate">{boardName}</span>
-              <ChevronDown size={12} className="opacity-70" />
-            </button>
+            <BoardMenu
+              boardName={boardName}
+              onSelectBoard={onSelectBoard}
+              buttonClassName="flex h-9 items-center gap-1.5 rounded-[10px] border border-[color:var(--ui-border-strong)] bg-[color:var(--ui-surface-elevated)] px-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ui-color-text)] transition-all hover:border-[color:var(--ui-color-primary)]/40 hover:text-[var(--ui-color-primary)]"
+            />
 
             {saveStatusText ? (
-              <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ${saveStatusClass}`}>
+              <span className={`hidden rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider xl:inline-flex ${saveStatusClass}`}>
                 {saveStatusText}
               </span>
             ) : null}
@@ -223,16 +221,18 @@ export default function TopToolbar({
               backFallbackHref="/dashboard"
               variant="ghost"
               size="sm"
+              labelClassName="hidden min-[1440px]:inline"
               buttonClassName="min-h-9 rounded-[10px] px-3 text-xs font-medium text-[var(--ui-color-text-muted)] transition-all hover:bg-[color:var(--ui-surface-elevated)] hover:text-[var(--ui-color-text)]"
             />
 
             <button
               type="button"
               onClick={onSaveProject}
+              title="Save (Ctrl+S)"
               className="flex h-9 items-center gap-2 rounded-[10px] px-3 text-xs font-medium text-[var(--ui-color-text-muted)] transition-all hover:bg-[color:var(--ui-surface-elevated)] hover:text-[var(--ui-color-text)]"
             >
               <Save size={14} />
-              {isSaving ? "Saving..." : "Save"}
+              <span className="hidden min-[1440px]:inline">{isSaving ? "Saving..." : "Save"}</span>
               {hasUnsavedChanges ? <span className="h-1.5 w-1.5 rounded-full bg-amber-400" /> : null}
             </button>
 
@@ -241,19 +241,21 @@ export default function TopToolbar({
             <button
               type="button"
               onClick={onOpenProject}
+              title="Dashboard"
               className="flex h-9 items-center gap-2 rounded-[10px] px-3 text-xs font-medium text-[var(--ui-color-text-muted)] transition-all hover:bg-[color:var(--ui-surface-elevated)] hover:text-[var(--ui-color-text)]"
             >
               <FolderOpen size={14} />
-              Dashboard
+              <span className="hidden min-[1440px]:inline">Dashboard</span>
             </button>
 
             <button
               type="button"
               onClick={onNewSketch}
+              title="New Sketch"
               className="flex h-9 items-center gap-2 rounded-[10px] px-3 text-xs font-medium text-[var(--ui-color-text-muted)] transition-all hover:bg-[color:var(--ui-surface-elevated)] hover:text-[var(--ui-color-text)]"
             >
               <Plus size={14} />
-              New Sketch
+              <span className="hidden min-[1440px]:inline">New Sketch</span>
             </button>
             <ThemeToggle className="h-9 rounded-[10px] px-2 text-[var(--ui-color-text-soft)] hover:bg-[color:var(--ui-surface-elevated)] hover:text-[var(--ui-color-text)]" />
           </div>
@@ -291,13 +293,14 @@ export default function TopToolbar({
                 <Sparkles size={12} className="text-indigo-300" />
                 Block Coding
               </span>
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-200">
-                <Sparkles size={12} className="text-sky-300" />
-                {boardName}
-              </span>
+              <BoardMenu
+                boardName={boardName}
+                onSelectBoard={onSelectBoard}
+                buttonClassName="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-200 transition-colors hover:border-sky-300/40 hover:text-sky-100"
+              />
               <span
                 title={connectTitle}
-                className={`${chipBaseClass} ${
+                className={`${chipBaseClass.replace("inline-flex ", "")} hidden xl:inline-flex ${
                   isConnected
                     ? "border-emerald-400/18 bg-emerald-400/10 text-emerald-200"
                     : "border-white/10 bg-white/[0.04] text-slate-300"
@@ -306,7 +309,7 @@ export default function TopToolbar({
                 {isConnected ? <Link2 size={12} /> : <Link2Off size={12} />}
                 {isConnected ? "Connected" : "Not connected"}
               </span>
-              {saveStatusText ? <span className={`${chipBaseClass} ${saveStatusClass}`}>{saveStatusText}</span> : null}
+              {saveStatusText ? <span className={`${chipBaseClass.replace("inline-flex ", "")} hidden min-[1440px]:inline-flex ${saveStatusClass}`}>{saveStatusText}</span> : null}
             </div>
 
             <div className="flex w-full items-center gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0 md:w-auto md:pb-0">
@@ -314,6 +317,7 @@ export default function TopToolbar({
                 backFallbackHref="/dashboard"
                 variant="inverse"
                 size="sm"
+                labelClassName="hidden min-[1440px]:inline"
                 buttonClassName="min-h-10 rounded-[14px] border-white/10 bg-white/[0.04] px-3 py-2 text-sm text-white hover:border-white/16 hover:bg-white/[0.08] hover:text-white"
               />
               <Button
@@ -321,16 +325,18 @@ export default function TopToolbar({
                 icon={<FolderOpen size={14} />}
                 onClick={onOpenProject}
                 className="min-h-10 rounded-[14px] border-white/10 bg-white/[0.04] px-3 py-2 text-sm text-white hover:border-white/16 hover:bg-white/[0.08] hover:text-white"
+                title="Dashboard"
               >
-                Dashboard
+                <span className="hidden min-[1440px]:inline">Dashboard</span>
               </Button>
               <Button
                 variant="secondary"
                 icon={<Plus size={14} />}
                 onClick={onNewSketch}
                 className="min-h-10 rounded-[14px] border-white/10 bg-white/[0.04] px-3 py-2 text-sm text-white hover:border-white/16 hover:bg-white/[0.08] hover:text-white"
+                title="New Sketch"
               >
-                New Sketch
+                <span className="hidden min-[1440px]:inline">New Sketch</span>
               </Button>
               <Button
                 variant="secondary"
@@ -338,8 +344,9 @@ export default function TopToolbar({
                 onClick={onSaveProject}
                 disabled={isSaving}
                 className="min-h-10 rounded-[14px] border-white/10 bg-white/[0.04] px-3 py-2 text-sm text-white hover:border-white/16 hover:bg-white/[0.08] hover:text-white"
+                title="Save (Ctrl+S)"
               >
-                {isSaving ? "Saving..." : "Save"}
+                <span className="hidden min-[1440px]:inline">{isSaving ? "Saving..." : "Save"}</span>
                 {hasUnsavedChanges ? <span className="ml-1 h-2 w-2 rounded-full bg-amber-300" /> : null}
               </Button>
               <Button
@@ -472,9 +479,11 @@ export default function TopToolbar({
             >
               {isConnected ? "Disconnect" : "Connect"}
             </Button>
-            <Button variant="secondary" icon={<ChevronDown size={16} />} onClick={onSelectBoard} className="min-h-10 rounded-[16px] px-4 py-2 text-sm">
-              Board
-            </Button>
+            <BoardMenu
+              boardName={boardName}
+              onSelectBoard={onSelectBoard}
+              buttonClassName="inline-flex min-h-10 items-center gap-2 rounded-[16px] border border-[color:var(--ui-border-soft)] bg-[color:var(--ui-surface-elevated)] px-4 py-2 text-sm font-semibold text-[var(--ui-color-text)]"
+            />
             {onChangeCodingMode && !isBlockWorkspace ? (
               <Button variant="secondary" icon={<Sparkles size={16} />} onClick={() => onChangeCodingMode("block")} className="min-h-10 rounded-[16px] px-4 py-2 text-sm text-[var(--ui-color-primary)]">
                 Blocks

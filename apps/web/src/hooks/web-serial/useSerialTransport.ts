@@ -33,6 +33,11 @@ export interface SerialTransportController {
   pauseDecodedReadPipeline: () => Promise<void>;
   resumeDecodedReadPipeline: () => Promise<void>;
   reopenPort: (baudRate: number) => Promise<void>;
+  /**
+   * Restarts an ESP32/ESP8266 board through its auto-reset lines (EN pulled low by RTS, BOOT left
+   * high by DTR), so it starts its program normally: not held in reset, not left in install mode.
+   */
+  restartEspBoard: () => Promise<void>;
 }
 
 interface UseSerialTransportOptions {
@@ -388,6 +393,23 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
     };
   }, [addMessage]);
 
+  const restartEspBoard = useCallback(async () => {
+    const port = portRef.current as (SerialPort & {
+      setSignals?: (signals: { dataTerminalReady?: boolean; requestToSend?: boolean }) => Promise<void>;
+    }) | null;
+    if (!port?.setSignals) return;
+    try {
+      // RTS on by itself holds EN (reset) low; with both off the board runs, with BOOT released.
+      await port.setSignals({ dataTerminalReady: false, requestToSend: true });
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+      // MicroPython takes about a second to start and run main.py, which Upload then stops.
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+    } catch {
+      // Boards without the reset circuit simply keep running.
+    }
+  }, []);
+
   return {
     isConnected,
     connectedBoard,
@@ -411,5 +433,6 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
     pauseDecodedReadPipeline,
     resumeDecodedReadPipeline,
     reopenPort,
+    restartEspBoard,
   };
 }

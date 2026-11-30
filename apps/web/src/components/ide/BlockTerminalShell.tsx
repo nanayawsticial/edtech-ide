@@ -5,6 +5,9 @@ import { ChevronDown, ChevronUp, Link2, Radio, TerminalSquare, Zap } from "lucid
 import ConsolePanel from "./ConsolePanel";
 import type { useWebSerial, SerialMessage } from "../../hooks/useWebSerial";
 import { useSimulationStore } from "@/stores/simulationStore";
+import { useBoard } from "@/contexts/BoardContext";
+import { micropythonFirmwareFor } from "@/lib/serial/micropythonFirmware";
+import { useSplitViewEventBus } from "./split-view/SplitViewEventBus";
 
 export type BlockTerminalTab = "serial" | "build" | "connection";
 
@@ -22,7 +25,7 @@ const TAB_OPTIONS: Array<{ id: BlockTerminalTab; label: string; icon: React.Reac
   { id: "connection", label: "Connection", icon: <Link2 size={14} /> },
 ];
 
-const BUILD_MESSAGE_PATTERN = /(compil|upload|flash|stk500|hex|syncing|synced |raw repl|main\.py|micropython sync|compiler api|files saved to the micropython device|connect device first|upload aborted|verify|simulation did not start)/i;
+const BUILD_MESSAGE_PATTERN = /(compil|upload|flash|stk500|hex|syncing|synced |raw repl|main\.py|micropython sync|compiler api|files saved to the micropython device|connect device first|upload aborted|verify|simulation did not start|install|found the chip|erasing the board|writing micropython)/i;
 // Compiler diagnostics such as "main.cpp:2:11: error: 'D12' was not declared in this scope".
 const COMPILER_DIAGNOSTIC_PATTERN = /^\s*\S+:\d+:(?:\d+:)?\s*(?:fatal error|error|warning|note):/i;
 const CONNECTION_MESSAGE_PATTERN = /(connected to device|disconnected|disconnect|connection failed|no port selected|web serial|device disconnected unexpectedly|usb|baud|browser)/i;
@@ -283,6 +286,8 @@ export default function BlockTerminalShell({
               </div>
             </div>
 
+            <InstallMicroPythonCard webSerial={webSerial} />
+
             <div className="ui-quiet-surface mt-4 rounded-[18px] p-4">
               <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--ui-color-text-soft)]">Recent connection events</p>
               <div className="mt-3 space-y-2">
@@ -301,5 +306,34 @@ export default function BlockTerminalShell({
         ) : null}
       </div>
     </section>
+  );
+}
+
+/** For boards that come without MicroPython (the ESP32): installs it once, from the blocks screen. */
+function InstallMicroPythonCard({ webSerial }: { webSerial: ReturnType<typeof useWebSerial> }) {
+  const { currentBoard } = useBoard();
+  const eventBus = useSplitViewEventBus();
+  const firmware = micropythonFirmwareFor(currentBoard);
+  if (!firmware) return null;
+
+  return (
+    <div className="ui-elevated-surface mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[18px] p-4">
+      <div className="min-w-0 max-w-xl">
+        <p className="text-sm font-semibold text-[var(--ui-color-text-on-surface)]">Install MicroPython</p>
+        <p className="mt-1 text-xs leading-5 ui-panel-copy-quiet">
+          A new {currentBoard} has no MicroPython yet, so Upload cannot reach it. Install it once per board (about a
+          minute; it erases what is on the board).
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={() => eventBus.emit("device:install-micropython-request", undefined)}
+        disabled={webSerial.isInstallingMicroPython || webSerial.isFlashing}
+        className="inline-flex min-h-10 items-center gap-2 rounded-[14px] bg-[color:var(--ui-color-primary-fill)] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+      >
+        <Zap size={14} />
+        {webSerial.isInstallingMicroPython ? "Installing…" : `Install MicroPython ${firmware.version}`}
+      </button>
+    </div>
   );
 }

@@ -349,17 +349,25 @@ export function useIDELayoutState({ environment, isBlockMode, supportsDeviceFile
     [terminalHeight],
   );
 
+  // Below the wide layout (laptop screens), only one side panel is open at a time, so the code keeps
+  // enough room: opening one closes the other.
   const toggleLeftCollapsed = useCallback(() => {
     autoFocusCollapsedLeftRef.current = false;
     autoViewportCollapsedLeftRef.current = false;
-    setLeftCollapsed((prev) => !prev);
-  }, []);
+    setLeftCollapsed((prev) => {
+      if (prev && physicalTextViewportMode !== 'wide') setRightCollapsed(true);
+      return !prev;
+    });
+  }, [physicalTextViewportMode]);
 
   const toggleRightCollapsed = useCallback(() => {
     autoFocusCollapsedRightRef.current = false;
     autoViewportCollapsedRightRef.current = false;
-    setRightCollapsed((prev) => !prev);
-  }, []);
+    setRightCollapsed((prev) => {
+      if (prev && physicalTextViewportMode !== 'wide') setLeftCollapsed(true);
+      return !prev;
+    });
+  }, [physicalTextViewportMode]);
 
   return {
     activeView,

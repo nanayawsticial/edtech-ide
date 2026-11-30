@@ -8,6 +8,8 @@ type EventPayloads = {
   'compile:verify-request': undefined;
   'compile:upload-request': undefined;
   'device:connect-toggle-request': undefined;
+  /** Install MicroPython on the board (ESP32), connecting first if needed. */
+  'device:install-micropython-request': undefined;
   'simulation:toggle-request': undefined;
   'layout:block-terminal-request': { tab: BlockTerminalTab; open?: boolean };
   'layout:studio-view-changed': { view: StudioView };

@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { CircuitBoard, Download, File, RefreshCw } from 'lucide-react';
+import { CircuitBoard, Download, File, RefreshCw, Zap } from 'lucide-react';
+import { micropythonFirmwareFor } from '@/lib/serial/micropythonFirmware';
+import { useSplitViewEventBus } from './split-view/SplitViewEventBus';
 import { motion } from 'framer-motion';
 import { Button } from '@/components/ui/Button';
 import { fadeInUp } from '@/components/ui/motion';
@@ -21,14 +23,16 @@ function inferFileType(filename: string): string {
 }
 
 export default function DeviceFiles({ webSerial }: { webSerial: ReturnType<typeof useWebSerial> }) {
-    const { isConnected, runMicroPythonCommand, isFlashing } = webSerial;
-    const { compileStrategy } = useBoard();
+    const { isConnected, runMicroPythonCommand, isFlashing, isInstallingMicroPython } = webSerial;
+    const { compileStrategy, currentBoard } = useBoard();
+    const eventBus = useSplitViewEventBus();
+    const firmware = micropythonFirmwareFor(currentBoard);
     const [files, setFiles] = useState<DeviceFile[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const createFile = useEditorStore((state) => state.createFile);
 
     const fetchFiles = useCallback(async () => {
-        if (!isConnected || compileStrategy !== 'micropython-flash' || isFlashing) {
+        if (!isConnected || compileStrategy !== 'micropython-flash' || isFlashing || isInstallingMicroPython) {
             setFiles([]);
             return;
         }
@@ -61,7 +65,7 @@ _ls()
         } finally {
             setIsLoading(false);
         }
-    }, [isConnected, compileStrategy, isFlashing, runMicroPythonCommand]);
+    }, [isConnected, compileStrategy, isFlashing, isInstallingMicroPython, runMicroPythonCommand]);
 
     useEffect(() => {
         fetchFiles();
@@ -119,6 +123,26 @@ except Exception as e:
             </div>
 
             <div className="flex-1 overflow-y-auto px-4 py-4">
+                {firmware ? (
+                    <div className="ui-elevated-surface mb-4 rounded-[18px] px-4 py-4">
+                        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ui-color-text)]">
+                            <Zap size={15} className="text-[var(--ui-color-accent)]" />
+                            Install MicroPython
+                        </div>
+                        <p className="mt-2 text-xs leading-5 text-[var(--ui-color-text-muted)]">
+                            A new {currentBoard} has no MicroPython yet, so Upload cannot reach it. Install it once per board
+                            (about a minute; it erases what is on the board). Keep the USB cable plugged in.
+                        </p>
+                        <Button
+                            icon={<Zap size={14} />}
+                            onClick={() => eventBus.emit('device:install-micropython-request', undefined)}
+                            disabled={isInstallingMicroPython || isFlashing}
+                            className="mt-3 min-h-10 w-full rounded-[14px] px-4 py-2 text-sm"
+                        >
+                            {isInstallingMicroPython ? 'Installing… see the terminal' : `Install MicroPython ${firmware.version}`}
+                        </Button>
+                    </div>
+                ) : null}
                 {!isConnected ? (
                     <div className="ui-quiet-surface rounded-[18px] px-4 py-5 text-sm text-[var(--ui-color-text-muted)]">
                         Connect a board to browse device files.
