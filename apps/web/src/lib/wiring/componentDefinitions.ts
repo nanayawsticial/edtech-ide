@@ -771,7 +771,6 @@ assignFootprint(
   createFootprint('breadboard-mountable', getDefinitionPins('LED'), {
     allowedZones: STRIP_ONLY_ZONES,
     supportedRotations: [0, 90, 180, 270],
-    minColumnSpan: 1,
   })
 );
 assignFootprint(
@@ -780,7 +779,6 @@ assignFootprint(
     allowedZones: STRIP_ONLY_ZONES,
     supportedRotations: [90, 270],
     requiresTrenchCrossing: true,
-    minColumnSpan: 1,
   })
 );
 assignFootprint(
@@ -788,7 +786,6 @@ assignFootprint(
   createFootprint('breadboard-mountable', getDefinitionPins('RESISTOR'), {
     allowedZones: ALL_BREADBOARD_ZONES,
     supportedRotations: [0, 90, 180, 270],
-    minColumnSpan: 1,
   })
 );
 assignFootprint(
@@ -796,7 +793,6 @@ assignFootprint(
   createFootprint('breadboard-mountable', getDefinitionPins('POTENTIOMETER'), {
     allowedZones: STRIP_ONLY_ZONES,
     supportedRotations: [0, 180],
-    minColumnSpan: 2,
   })
 );
 assignFootprint('SERVO', { type: 'freeform', pins: [] });
@@ -805,7 +801,6 @@ assignFootprint(
   createFootprint('module', getDefinitionPins('ULTRASONIC'), {
     allowedZones: STRIP_ONLY_ZONES,
     supportedRotations: [0, 180],
-    minColumnSpan: 3,
   })
 );
 assignFootprint(
@@ -813,7 +808,6 @@ assignFootprint(
   createFootprint('breadboard-mountable', getDefinitionPins('DHT'), {
     allowedZones: STRIP_ONLY_ZONES,
     supportedRotations: [0, 180],
-    minColumnSpan: 3,
   })
 );
 assignFootprint(
@@ -821,7 +815,6 @@ assignFootprint(
   createFootprint('module', getDefinitionPins('OLED'), {
     allowedZones: STRIP_ONLY_ZONES,
     supportedRotations: [0, 180],
-    minColumnSpan: 3,
   })
 );
 assignFootprint(
@@ -829,7 +822,6 @@ assignFootprint(
   createFootprint('breadboard-mountable', getDefinitionPins('BUZZER'), {
     allowedZones: STRIP_ONLY_ZONES,
     supportedRotations: [0, 90, 180, 270],
-    minColumnSpan: 1,
   })
 );
 assignFootprint(
@@ -837,7 +829,6 @@ assignFootprint(
   createFootprint('breadboard-mountable', getDefinitionPins('RGB_LED'), {
     allowedZones: STRIP_ONLY_ZONES,
     supportedRotations: [0, 180],
-    minColumnSpan: 3,
   })
 );
 assignFootprint(
@@ -845,7 +836,6 @@ assignFootprint(
   createFootprint('module', getDefinitionPins('TRAFFIC_LIGHT'), {
     allowedZones: STRIP_ONLY_ZONES,
     supportedRotations: [0, 180],
-    minColumnSpan: 3,
   })
 );
 // The LDR and sound modules have their pins on one short edge; on a breadboard they would sit
@@ -857,7 +847,6 @@ assignFootprint(
   createFootprint('breadboard-mountable', getDefinitionPins('SLIDE_SWITCH'), {
     allowedZones: STRIP_ONLY_ZONES,
     supportedRotations: [0, 180],
-    minColumnSpan: 3,
   })
 );
 assignFootprint(
@@ -865,7 +854,6 @@ assignFootprint(
   createFootprint('module', getDefinitionPins('PIR'), {
     allowedZones: STRIP_ONLY_ZONES,
     supportedRotations: [0, 180],
-    minColumnSpan: 3,
   })
 );
 // The 7-segment's two pin rows sit 18 mm apart in the Wokwi drawing, which does not land on

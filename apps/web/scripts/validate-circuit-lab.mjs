@@ -249,16 +249,56 @@ const button = {
   mountedPlacement: null,
 };
 
-let foundRailMountedResistor = false;
-for (let x = 40; x <= 520 && !foundRailMountedResistor; x += 8) {
-  for (let y = 6; y <= 36 && !foundRailMountedResistor; y += 4) {
-    const preview = getBreadboardMountPreview(resistor, { x, y, rotation: 0 }, [breadboard]);
-    if (preview?.isValid && preview.mappedPins?.some((mapping) => mapping.nodeId.startsWith('BB_RAIL_'))) {
-      foundRailMountedResistor = true;
+// Every upright and flat resistor placement on the board, by the two holes its legs land in.
+const resistorPlacements = { valid: [], refused: [] };
+for (const rotation of [0, 90]) {
+  for (let x = -40; x <= 520; x += 6) {
+    for (let y = -40; y <= 160; y += 6) {
+      const preview = getBreadboardMountPreview(resistor, { x, y, rotation }, [breadboard]);
+      if (!preview) continue;
+      if (preview.isValid) resistorPlacements.valid.push({ rotation, nodes: preview.mappedPins.map((mapping) => mapping.nodeId) });
+      else resistorPlacements.refused.push({ rotation, reason: preview.reason ?? '' });
     }
   }
 }
-assert.ok(foundRailMountedResistor, 'Resistors should still be able to mount onto power rails where explicitly allowed');
+const stripHalf = (nodeId) => {
+  const match = /^BB_STRIP_\d+_([A-J])$/.exec(nodeId);
+  return match ? ('ABCDE'.includes(match[1]) ? 'a-e' : 'f-j') : null;
+};
+
+// A resistor stands upright across the centre gap: one leg in a-e, the other in f-j of the same column.
+assert.ok(
+  resistorPlacements.valid.some(
+    ({ rotation, nodes }) => rotation === 90 && stripHalf(nodes[0]) && stripHalf(nodes[1]) && stripHalf(nodes[0]) !== stripHalf(nodes[1])
+  ),
+  'An upright resistor should mount across the centre gap, one leg in a-e and the other in f-j'
+);
+// From a power rail down into a strip is a real use of the rails.
+assert.ok(
+  resistorPlacements.valid.some(({ rotation, nodes }) => rotation === 90 && nodes.some((nodeId) => nodeId.startsWith('BB_RAIL_')) && nodes.some(stripHalf)),
+  'An upright resistor should mount from a power rail into a strip'
+);
+// Both legs in one connected strip or along one rail is a short: refused, with the reason.
+assert.ok(
+  resistorPlacements.valid.every(({ nodes }) => {
+    const groups = nodes.map((nodeId) => (nodeId.startsWith('BB_RAIL_') ? nodeId.replace(/_\d+$/, '') : `${/_(\d+)_/.exec(nodeId)?.[1]}:${stripHalf(nodeId)}`));
+    return new Set(groups).size === groups.length;
+  }),
+  'No resistor placement may put both legs in one connected strip or rail'
+);
+assert.ok(
+  resistorPlacements.refused.some(({ reason }) => reason.includes('would share one connected rail')),
+  'A resistor lying along one power rail should be refused as shorted'
+);
+
+// A-E and F-J of a column are separate: the gap is not bridged by the breadboard itself.
+{
+  const groupOf = (anchorId) => getBreadboardNodeEntries().find((entry) => entry.anchorId === anchorId)?.continuityGroupId;
+  assert.equal(groupOf('STRIP_10_A'), groupOf('STRIP_10_E'), 'Holes a-e of one column are joined');
+  assert.equal(groupOf('STRIP_10_F'), groupOf('STRIP_10_J'), 'Holes f-j of one column are joined');
+  assert.notEqual(groupOf('STRIP_10_E'), groupOf('STRIP_10_F'), 'e and f of one column are not joined across the gap');
+  assert.notEqual(groupOf('STRIP_10_A'), groupOf('STRIP_11_A'), 'Neighbouring columns are not joined');
+}
 
 let foundValidTrenchButton = false;
 for (let x = 40; x <= 520; x += 8) {

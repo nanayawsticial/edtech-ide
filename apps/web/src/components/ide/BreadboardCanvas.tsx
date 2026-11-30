@@ -79,7 +79,7 @@ function getPlacementRuleText(type: string) {
   }
 
   if (classifications.includes('rail-allowed')) {
-    return 'It can mount on the power rails or on the main strips.';
+    return 'It can mount on the main strips or the power rails. Press R to turn it, for example to stand it across the center gap.';
   }
 
   return 'It mounts on the main breadboard strips, not on the power rails.';
@@ -102,8 +102,8 @@ function formatPlacementReason(reason: string | undefined, type: string) {
     return 'Each leg needs its own hole here. Move the part to separate the pins.';
   }
 
-  if (reason.includes('span at least')) {
-    return 'Spread the part farther so it reaches the required holes.';
+  if (reason.includes('would share one connected')) {
+    return 'Two legs would be in holes the breadboard joins together, so the part would do nothing. Put the legs in different columns, or press R and stand it across the center gap.';
   }
 
   if (reason.includes('must mount across the breadboard trench')) {
