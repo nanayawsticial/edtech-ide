@@ -67,7 +67,7 @@ function SelectModeContent() {
   const steps = isCircuitEntry
     ? [{ label: "Mode" }, { label: "Language" }, { label: "Workspace" }]
     : isVirtualFlow
-      ? [{ label: "Mode" }, { label: "Language" }, { label: "Board" }, { label: "Workspace" }]
+      ? [{ label: "Mode" }, { label: "Language" }, { label: "Workspace" }]
       : [{ label: "Environment" }, { label: "Mode" }, { label: "Language" }, { label: "Workspace" }];
 
   const activeIndex = isVirtualFlow ? 0 : 1;

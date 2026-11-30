@@ -3,6 +3,7 @@ import { useArduinoFlash } from './web-serial/useArduinoFlash';
 import { useMicroPythonProtocol } from './web-serial/useMicroPythonProtocol';
 import { useSerialMessages } from './web-serial/useSerialMessages';
 import { useSerialTransport } from './web-serial/useSerialTransport';
+import { useMicroPythonInstall } from './web-serial/useMicroPythonInstall';
 
 export type { SerialMessage } from './web-serial/types';
 
@@ -14,6 +15,10 @@ export function useWebSerial() {
     transport,
   });
   const { isFlashing, flashArduino } = useArduinoFlash({
+    addMessage,
+    transport,
+  });
+  const { isInstallingMicroPython, installMicroPython } = useMicroPythonInstall({
     addMessage,
     transport,
   });
@@ -36,9 +41,15 @@ export function useWebSerial() {
     restartMicroPython,
     runMicroPythonCommand,
     flashArduino,
+    isInstallingMicroPython,
+    installMicroPython,
+    restartEspBoard: transport.restartEspBoard,
     clearMessages,
     addMessage,
   }), [
+    installMicroPython,
+    isInstallingMicroPython,
+    transport.restartEspBoard,
     addMessage,
     clearMessages,
     executeMicroPythonRaw,

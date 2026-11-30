@@ -21,7 +21,7 @@ const platformPanels = [
   {
     id: "block-coding",
     title: "Block Coding",
-    description: "Choose a board and start directly in Blockly without opening Circuit Lab.",
+    description: "Start straight in Blockly, without Circuit Lab. Pick your board in the workspace.",
     image: "/home/block-coding-preview.png",
     icon: <Blocks size={18} />,
     accent: "text-violet-300 border-violet-300/20 bg-violet-400/10",
@@ -29,7 +29,7 @@ const platformPanels = [
   {
     id: "text-coding",
     title: "Text Coding",
-    description: "Choose a board and open the editor. Arduino uses C++; ESP and Pico use MicroPython.",
+    description: "Open the code editor and pick your board there. Arduino uses C++; ESP and Pico use MicroPython.",
     image: "/home/text-coding-preview.png",
     icon: <Code2 size={18} />,
     accent: "text-sky-300 border-sky-300/20 bg-sky-400/10",

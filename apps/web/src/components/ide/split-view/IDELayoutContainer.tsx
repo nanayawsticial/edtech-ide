@@ -9,6 +9,9 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { DEFAULT_THEME } from '@/lib/theme/themeModes';
 import { useStudioPreferences } from '@/contexts/StudioPreferencesContext';
 import { useProject } from '@/contexts/ProjectContext';
+import { useBoard, type BoardKey } from '@/contexts/BoardContext';
+import { BOARD_CONFIG } from '@/lib/boards/boardConfig';
+import { DEFAULT_ARDUINO_CODE, DEFAULT_MICROPYTHON_CODE } from '@/templates/codeTemplates';
 import { useEditorStore } from '@/stores/editorStore';
 import { useBlocklyStore } from '@/stores/blocklyStore';
 import { useCircuitStore } from '@/stores/circuitStore';
@@ -209,17 +212,72 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
   const [isNewSketchDialogOpen, setIsNewSketchDialogOpen] = React.useState(false);
   const [isSavingBeforeNewSketch, setIsSavingBeforeNewSketch] = React.useState(false);
   const pendingNewSketchAfterSaveRef = React.useRef(false);
+  const { setCurrentBoard } = useBoard();
+  // A board picked from the board menu that needs a fresh sketch (its language differs), waiting
+  // for the learner to answer the new-sketch dialog.
+  const [pendingBoardSwitch, setPendingBoardSwitch] = React.useState<BoardKey | null>(null);
+  const pendingBoardSwitchRef = React.useRef<BoardKey | null>(null);
+  // Set when the board changed language: the fresh sketch starts once the language has switched,
+  // so it gets main.py instead of main.cpp (or the other way round).
+  const newSketchForLanguageRef = React.useRef<string | null>(null);
+
+  const switchBoardWithNewSketch = React.useCallback((board: BoardKey) => {
+    newSketchForLanguageRef.current = BOARD_CONFIG[board].language;
+    setCurrentBoard(board);
+  }, [setCurrentBoard]);
+
+  React.useEffect(() => {
+    if (newSketchForLanguageRef.current && editor.currentLanguage === newSketchForLanguageRef.current) {
+      newSketchForLanguageRef.current = null;
+      startNewSketch();
+    }
+  }, [editor.currentLanguage, startNewSketch]);
 
   const executeNewSketch = React.useCallback(() => {
     pendingNewSketchAfterSaveRef.current = false;
     setIsNewSketchDialogOpen(false);
     setIsSavingBeforeNewSketch(false);
+
+    const board = pendingBoardSwitchRef.current;
+    if (board) {
+      pendingBoardSwitchRef.current = null;
+      setPendingBoardSwitch(null);
+      switchBoardWithNewSketch(board);
+      return;
+    }
+
     startNewSketch();
 
     if (editor.environment === 'virtual') {
       layout.setStudioView('circuit');
     }
-  }, [editor.environment, layout, startNewSketch]);
+  }, [editor.environment, layout, startNewSketch, switchBoardWithNewSketch]);
+
+  /**
+   * From the board menu. A board with the same language (Uno to Nano) just changes the board;
+   * blocks work on every board. Moving between C++ and MicroPython in the code editor needs a fresh
+   * sketch, since C++ cannot run as MicroPython: asked first unless the editor holds only the
+   * starter code.
+   */
+  const handleSelectBoard = React.useCallback((board: BoardKey) => {
+    if (board === editor.currentBoard) return;
+    const nextLanguage = BOARD_CONFIG[board].language;
+    if (editor.isBlockMode || nextLanguage === editor.currentLanguage) {
+      setCurrentBoard(board);
+      return;
+    }
+
+    const code = editor.sourceCode.trim();
+    const isStarterCode = code === '' || code === DEFAULT_ARDUINO_CODE.trim() || code === DEFAULT_MICROPYTHON_CODE.trim();
+    if (isStarterCode && !projectId) {
+      switchBoardWithNewSketch(board);
+      return;
+    }
+
+    pendingBoardSwitchRef.current = board;
+    setPendingBoardSwitch(board);
+    setIsNewSketchDialogOpen(true);
+  }, [editor.currentBoard, editor.currentLanguage, editor.isBlockMode, editor.sourceCode, projectId, setCurrentBoard, switchBoardWithNewSketch]);
 
   const handleRequestNewSketch = React.useCallback(() => {
     if (!hasUnsavedChanges) {
@@ -232,6 +290,8 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
 
   const handleCancelNewSketch = React.useCallback(() => {
     pendingNewSketchAfterSaveRef.current = false;
+    pendingBoardSwitchRef.current = null;
+    setPendingBoardSwitch(null);
     setIsSavingBeforeNewSketch(false);
     setIsNewSketchDialogOpen(false);
   }, []);
@@ -267,6 +327,8 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
 
   const handleCloseSaveProjectModal = React.useCallback(() => {
     pendingNewSketchAfterSaveRef.current = false;
+    pendingBoardSwitchRef.current = null;
+    setPendingBoardSwitch(null);
     autoSaveManager.closeSaveModal();
   }, [autoSaveManager]);
 
@@ -616,6 +678,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
           onCancel={handleCancelNewSketch}
           onDiscard={handleDiscardNewSketch}
           onSaveFirst={() => void handleSaveThenNewSketch()}
+          boardSwitch={pendingBoardSwitch ? { board: pendingBoardSwitch, runtimeLabel: BOARD_CONFIG[pendingBoardSwitch].runtimeLabel } : null}
         />
       </div>
     );
@@ -644,7 +707,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
         onVerify={() => eventBus.emit('compile:verify-request', undefined)}
         onUpload={() => eventBus.emit('compile:upload-request', undefined)}
         onConnectDevice={() => eventBus.emit('device:connect-toggle-request', undefined)}
-        onSelectBoard={() => router.push('/projects/select-board')}
+        onSelectBoard={handleSelectBoard}
         onSaveProject={() => eventBus.emit('project:save-request', { origin: 'manual' })}
         onOpenProject={() => router.push('/dashboard')}
         onNewSketch={handleRequestNewSketch}
@@ -740,6 +803,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
           onCancel={handleCancelNewSketch}
           onDiscard={handleDiscardNewSketch}
           onSaveFirst={() => void handleSaveThenNewSketch()}
+          boardSwitch={pendingBoardSwitch ? { board: pendingBoardSwitch, runtimeLabel: BOARD_CONFIG[pendingBoardSwitch].runtimeLabel } : null}
         />
     </div>
   );

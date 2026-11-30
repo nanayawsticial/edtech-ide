@@ -8,6 +8,8 @@ import { useSimulationStore } from '@/stores/simulationStore';
 import { encodeUtf8AsHex } from './helpers';
 import { micropythonBoardMatches, type UsbBoardDescription } from '@/lib/serial/boardIdentity';
 import type { useWebSerial } from '@/hooks/useWebSerial';
+import { MICROPYTHON_BAUD_RATE } from '@/hooks/web-serial/useMicroPythonInstall';
+import { micropythonFirmwareFor } from '@/lib/serial/micropythonFirmware';
 
 interface CompileResponse {
   success?: boolean;
@@ -108,6 +110,19 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     },
     [boardConfig?.family, currentBoard, reportWrongBoard, supportsDeviceFiles, webSerial],
   );
+
+  /**
+   * Connects the board. MicroPython always talks at 115200 baud (a board behind a USB-to-serial
+   * chip, such as the ESP32 DevKit's CP2102, answers nothing at the terminal's 9600), and an ESP
+   * board is restarted through its reset lines so it is not left held in reset or in install mode.
+   */
+  const connectBoard = useCallback(async () => {
+    const connection = await webSerial.connect(supportsDeviceFiles ? MICROPYTHON_BAUD_RATE : undefined);
+    if (connection.connected && boardConfig?.family === 'esp') {
+      await webSerial.restartEspBoard();
+    }
+    return connection;
+  }, [boardConfig?.family, supportsDeviceFiles, webSerial]);
 
   const buildArduinoCompilePayload = useCallback(
     () => ({
@@ -215,7 +230,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     if (!webSerial.isConnected) {
       // Connect as part of Upload: the browser shows its port list (this click counts as the permission).
       webSerial.addMessage('system', 'Connecting to your board. If a list of ports opens, choose it there (usually a COM port or "USB Serial Device").');
-      const connection = await webSerial.connect();
+      const connection = await connectBoard();
       if (!connection.connected) {
         // Say why here too: this is the tab the learner is looking at.
         webSerial.addMessage('error', `Upload stopped. ${connection.problem}`);
@@ -229,6 +244,10 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
 
     if (supportsDeviceFiles) {
       setIsCompiling(true);
+      if (webSerial.baudRate !== MICROPYTHON_BAUD_RATE) {
+        // Connected earlier at the terminal's speed: MicroPython only answers at 115200.
+        await webSerial.setBaudRate(MICROPYTHON_BAUD_RATE);
+      }
       webSerial.addMessage('system', `Saving ${micropythonProjectFiles.length} file(s) on the ${currentBoard}...`);
       // The board's replies while files are saved are not the program's output: keep them out of
       // the Serial Monitor until the board restarts into main.py.
@@ -237,6 +256,12 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
         await syncMicroPythonProjectToDevice();
       } catch (error) {
         webSerial.addMessage('error', `Upload failed: ${(error as Error).message}`);
+        if (micropythonFirmwareFor(currentBoard) && /did not answer/i.test((error as Error).message)) {
+          webSerial.addMessage(
+            'system',
+            `A new ${currentBoard} usually has no MicroPython on it yet. Click Install MicroPython (in the Device panel on the right, or the Connection tab under the blocks), once per board, then Upload again.`,
+          );
+        }
       } finally {
         webSerial.setBoardOutputQuiet(false);
         setIsCompiling(false);
@@ -286,6 +311,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     supportsDeviceFiles,
     syncMicroPythonProjectToDevice,
     checkConnectedBoard,
+    connectBoard,
     webSerial,
     clearCompileFeedback,
     setCompileFeedback,
@@ -297,11 +323,37 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
       await webSerial.disconnect();
       return;
     }
-    const connection = await webSerial.connect();
+    const connection = await connectBoard();
     if (connection.connected) {
       await checkConnectedBoard(connection.board);
     }
-  }, [checkConnectedBoard, openBlockTerminalTab, webSerial]);
+  }, [checkConnectedBoard, connectBoard, openBlockTerminalTab, webSerial]);
+
+  const handleInstallMicroPython = useCallback(async () => {
+    openBlockTerminalTab('build');
+    if (!webSerial.isConnected) {
+      webSerial.addMessage('system', 'Connecting to your board. If a list of ports opens, choose it there (often "CP2102" or "USB-SERIAL CH340").');
+      const connection = await connectBoard();
+      if (!connection.connected) {
+        return;
+      }
+    }
+    setIsCompiling(true);
+    try {
+      const installed = await webSerial.installMicroPython(currentBoard);
+      if (installed) {
+        // Start a fresh connection, exactly as Connect does: after esptool has had the port, the
+        // old connection reads nothing back (Upload then times out), while a new one works.
+        await webSerial.disconnect();
+        const connection = await connectBoard();
+        if (connection.connected) {
+          await checkConnectedBoard(connection.board);
+        }
+      }
+    } finally {
+      setIsCompiling(false);
+    }
+  }, [checkConnectedBoard, connectBoard, currentBoard, openBlockTerminalTab, webSerial]);
 
   const handleUploadAndSimulate = useCallback(async () => {
     if (!supportsSimulation || !simulationControls) {
@@ -345,6 +397,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
   useEffect(() => eventBus.on('compile:verify-request', () => { void handleVerify(); }), [eventBus, handleVerify]);
   useEffect(() => eventBus.on('compile:upload-request', () => { void handleUploadToBoard(); }), [eventBus, handleUploadToBoard]);
   useEffect(() => eventBus.on('device:connect-toggle-request', () => { void handleConnectDevice(); }), [eventBus, handleConnectDevice]);
+  useEffect(() => eventBus.on('device:install-micropython-request', () => { void handleInstallMicroPython(); }), [eventBus, handleInstallMicroPython]);
   useEffect(() => eventBus.on('simulation:toggle-request', () => { void handleUploadAndSimulate(); }), [eventBus, handleUploadAndSimulate]);
 
   return useMemo(

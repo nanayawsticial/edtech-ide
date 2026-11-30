@@ -8,6 +8,8 @@ interface NewSketchDialogProps {
   onCancel: () => void;
   onDiscard: () => void;
   onSaveFirst: () => void;
+  /** Set when the dialog opens because the learner picked a board that uses another language. */
+  boardSwitch?: { board: string; runtimeLabel: string } | null;
 }
 
 export default function NewSketchDialog({
@@ -16,6 +18,7 @@ export default function NewSketchDialog({
   onCancel,
   onDiscard,
   onSaveFirst,
+  boardSwitch,
 }: NewSketchDialogProps) {
   return (
     <AnimatePresence>
@@ -45,19 +48,23 @@ export default function NewSketchDialog({
                 <Plus size={18} />
               </div>
               <div className="space-y-2">
-                <h2 className="text-xl font-bold tracking-[-0.03em] text-[var(--ui-color-text)]">Start a new sketch?</h2>
+                <h2 className="text-xl font-bold tracking-[-0.03em] text-[var(--ui-color-text)]">
+                  {boardSwitch ? `Switch to ${boardSwitch.board}?` : 'Start a new sketch?'}
+                </h2>
                 <p className="text-sm leading-6 text-[var(--ui-color-text-muted)]">
-                  Your current workspace has unsaved changes. Save them first, or start fresh and discard what is in the editor now.
+                  {boardSwitch
+                    ? `${boardSwitch.board} is programmed in ${boardSwitch.runtimeLabel}, so it opens a new sketch. Save your code first to keep it, or switch and leave it behind.`
+                    : 'Your current workspace has unsaved changes. Save them first, or start fresh and discard what is in the editor now.'}
                 </p>
               </div>
             </div>
 
             <div className="mt-6 flex flex-col gap-3">
               <Button onClick={onSaveFirst} disabled={isSavingFirst}>
-                {isSavingFirst ? 'Saving...' : 'Save & Start New Sketch'}
+                {isSavingFirst ? 'Saving...' : boardSwitch ? 'Save & Switch Board' : 'Save & Start New Sketch'}
               </Button>
               <Button variant="secondary" onClick={onDiscard} disabled={isSavingFirst}>
-                Discard & Start Fresh
+                {boardSwitch ? "Switch Without Saving" : 'Discard & Start Fresh'}
               </Button>
               <Button variant="ghost" onClick={onCancel} disabled={isSavingFirst}>
                 Cancel

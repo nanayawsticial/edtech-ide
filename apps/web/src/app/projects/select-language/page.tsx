@@ -71,7 +71,7 @@ function SelectLanguageContent() {
   const steps = isCircuitEntry
     ? [{ label: "Mode" }, { label: "Language" }, { label: "Workspace" }]
     : resolvedEnvironment === "virtual"
-      ? [{ label: "Mode" }, { label: "Language" }, { label: "Board" }, { label: "Workspace" }]
+      ? [{ label: "Mode" }, { label: "Language" }, { label: "Workspace" }]
       : [{ label: "Environment" }, { label: "Mode" }, { label: "Language" }, { label: "Workspace" }];
 
   const activeIndex = isCircuitEntry || resolvedEnvironment === "virtual" ? 1 : 2;

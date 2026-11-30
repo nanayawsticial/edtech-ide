@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import './globals.css';
 import SupabaseAuthHashBridge from '@/components/auth/SupabaseAuthHashBridge';
 import { DesktopRuntime } from '@/components/desktop/DesktopRuntime';
+import { NavigationTrail } from '@/components/layout/NavigationTrail';
 import { BoardProvider } from '@/contexts/BoardContext';
 import { ProjectProvider } from '@/contexts/ProjectContext';
 import { AuthProvider } from '@/contexts/AuthContext';
@@ -42,6 +43,7 @@ export default function RootLayout({
       </head>
       <body className={`${editorMono.variable} antialiased`}>
         <DesktopRuntime />
+        <NavigationTrail />
         <SupabaseAuthHashBridge />
         <ThemeProvider>
           <StudioPreferencesProvider>

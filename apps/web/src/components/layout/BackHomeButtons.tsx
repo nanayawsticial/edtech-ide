@@ -4,6 +4,7 @@ import { ArrowLeft, Home } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/ui/cn";
+import { popToPreviousPage } from "@/lib/navigation/inAppHistory";
 
 type NavButtonVariant = "primary" | "secondary" | "soft" | "ghost" | "inverse";
 type NavButtonSize = "sm" | "md" | "lg";
@@ -13,6 +14,8 @@ interface BackHomeButtonsProps {
   buttonClassName?: string;
   backClassName?: string;
   homeClassName?: string;
+  /** Classes for the words on both buttons, e.g. to hide them on narrow screens (icons stay). */
+  labelClassName?: string;
   backFallbackHref?: string;
   homeHref?: string;
   backLabel?: string;
@@ -21,23 +24,12 @@ interface BackHomeButtonsProps {
   size?: NavButtonSize;
 }
 
-function hasSameOriginReferrer() {
-  if (typeof window === "undefined" || !document.referrer) {
-    return false;
-  }
-
-  try {
-    return new URL(document.referrer).origin === window.location.origin;
-  } catch {
-    return false;
-  }
-}
-
 export default function BackHomeButtons({
   className,
   buttonClassName,
   backClassName,
   homeClassName,
+  labelClassName,
   backFallbackHref = "/",
   homeHref = "/",
   backLabel = "Back",
@@ -54,8 +46,9 @@ export default function BackHomeButtons({
       return;
     }
 
-    if (hasSameOriginReferrer() && window.history.length > 1) {
-      router.back();
+    const previous = popToPreviousPage(window.location.pathname);
+    if (previous) {
+      router.push(previous);
       return;
     }
 
@@ -76,8 +69,9 @@ export default function BackHomeButtons({
         onClick={handleBack}
         className={cn(buttonClassName, backClassName)}
         title={backLabel}
+        aria-label={backLabel}
       >
-        {backLabel}
+        {labelClassName ? <span className={labelClassName}>{backLabel}</span> : backLabel}
       </Button>
       <Button
         variant={variant}
@@ -86,8 +80,9 @@ export default function BackHomeButtons({
         onClick={() => router.push(homeHref)}
         className={cn(buttonClassName, homeClassName)}
         title={homeLabel}
+        aria-label={homeLabel}
       >
-        {homeLabel}
+        {labelClassName ? <span className={labelClassName}>{homeLabel}</span> : homeLabel}
       </Button>
     </div>
   );
