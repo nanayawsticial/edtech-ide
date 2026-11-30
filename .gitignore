@@ -62,3 +62,4 @@ apps/desktop/src-tauri/gen/
 apps/desktop/src-tauri/icons/
 apps/desktop/src-tauri/bin/
 apps/desktop/src-tauri/arduino-staging/
+apps/desktop/src-tauri/arduino-libraries/

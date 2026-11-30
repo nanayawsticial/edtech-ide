@@ -79,8 +79,8 @@ export default function TopBar({
         initial="hidden"
         animate="visible"
       >
-        <div className="flex flex-col gap-3 px-3 py-3 sm:px-4 xl:flex-row xl:items-center xl:justify-between">
-          <div className="min-w-0 flex-1">
+        <div className="flex flex-col gap-3 px-3 py-3 sm:px-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-[240px] flex-1">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] border border-white/8 bg-white/[0.04] text-slate-200">
                 <CircuitBoard size={17} />
@@ -123,11 +123,12 @@ export default function TopBar({
             </div>
           </div>
 
-          <div className="flex w-full items-center gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0 xl:w-auto xl:flex-wrap xl:justify-end xl:overflow-visible xl:pb-0">
+          <div className="flex w-full items-center gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0 lg:w-auto lg:flex-wrap lg:justify-end lg:overflow-visible lg:pb-0">
             <BackHomeButtons
               backFallbackHref="/dashboard"
               variant="ghost"
               size="sm"
+              labelClassName="hidden min-[1440px]:inline"
               buttonClassName="min-h-10 rounded-full border border-white/8 bg-white/[0.03] px-4 text-sm text-slate-300 hover:border-white/14 hover:bg-white/[0.06] hover:text-white"
             />
             <Button
@@ -151,8 +152,9 @@ export default function TopBar({
               icon={<FolderOpen size={15} />}
               onClick={onOpenProject}
               className="min-h-10 rounded-full border border-white/8 bg-white/[0.03] px-4 text-sm text-slate-300 hover:border-white/14 hover:bg-white/[0.06] hover:text-white"
+              title="Projects"
             >
-              Projects
+              <span className="hidden min-[1440px]:inline">Projects</span>
             </Button>
             {onExportProject ? (
               <Button
@@ -162,7 +164,7 @@ export default function TopBar({
                 title="Save this project as a file you can copy to another computer or hand in"
                 className="min-h-10 rounded-full border border-white/8 bg-white/[0.03] px-4 text-sm text-slate-300 hover:border-white/14 hover:bg-white/[0.06] hover:text-white"
               >
-                Export
+                <span className="hidden min-[1440px]:inline">Export</span>
               </Button>
             ) : null}
             <Button
@@ -170,24 +172,27 @@ export default function TopBar({
               icon={<Plus size={15} />}
               onClick={onNewSketch}
               className="min-h-10 rounded-full border border-white/8 bg-white/[0.03] px-4 text-sm text-slate-300 hover:border-white/14 hover:bg-white/[0.06] hover:text-white"
+              title="New Sketch"
             >
-              New Sketch
+              <span className="hidden min-[1440px]:inline">New Sketch</span>
             </Button>
             <Button
               variant="ghost"
               icon={<Settings2 size={15} />}
               onClick={onOpenPreferences}
               className="min-h-10 rounded-full border border-white/8 bg-white/[0.03] px-4 text-sm text-slate-300 hover:border-white/14 hover:bg-white/[0.06] hover:text-white"
+              title="Preferences"
             >
-              Preferences
+              <span className="hidden min-[1440px]:inline">Preferences</span>
             </Button>
             <button
               type="button"
               onClick={() => setConfirmOpen(true)}
+              title="Clear the circuit"
               className="inline-flex min-h-10 items-center gap-2 rounded-full border border-rose-400/16 bg-rose-400/8 px-4 py-2 text-sm font-semibold text-rose-100 transition-all hover:-translate-y-0.5 hover:border-rose-300/26 hover:bg-rose-400/12"
             >
               <Trash2 size={15} />
-              Clear
+              <span className="hidden min-[1440px]:inline">Clear</span>
             </button>
           </div>
         </div>

@@ -248,10 +248,20 @@ export function useBlocklySync(): EditorOrchestratorValue {
     }
   }, [activeFileId, activeTextFile?.id, entrySourceFile?.id, isBlockMode, setActiveFileId]);
 
+  // Starter code goes into a main file that is empty when it is opened (blocks leave main.py empty
+  // when switching to code), not into one the learner has just emptied on purpose.
+  const lastSeedCheckRef = useRef<string | null>(null);
   useEffect(() => {
     if (isBlockMode) {
+      lastSeedCheckRef.current = null;
       return;
     }
+
+    const seedCheckKey = entrySourceFile ? entrySourceFile.id : null;
+    if (seedCheckKey === lastSeedCheckRef.current) {
+      return;
+    }
+    lastSeedCheckRef.current = seedCheckKey;
 
     if (entrySourceFile && entrySourceFile.content.trim() === '' && !seededFiles.current.has(entrySourceFile.id)) {
       seededFiles.current.add(entrySourceFile.id);

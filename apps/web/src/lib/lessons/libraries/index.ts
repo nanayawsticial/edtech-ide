@@ -1,5 +1,6 @@
 import { BME280_PY } from './bme280';
 import { SH1106_PY } from './sh1106';
+import { MAX30102_PY } from './max30102';
 
 /**
  * MicroPython drivers from the AIDER kit that lessons add to the learner's project. Upload saves
@@ -17,6 +18,7 @@ export interface MicroPythonLibrary {
 export const MICROPYTHON_LIBRARIES = {
   BME280: { fileName: 'BME280.py', description: 'the BME280 temperature and humidity sensor', content: BME280_PY },
   SH1106: { fileName: 'sh1106.py', description: 'the SH1106 OLED screen', content: SH1106_PY },
+  MAX30102: { fileName: 'max30102.py', description: 'the MAX30102 heart rate sensor', content: MAX30102_PY },
 } satisfies Record<string, MicroPythonLibrary>;
 
 export type MicroPythonLibraryId = keyof typeof MICROPYTHON_LIBRARIES;

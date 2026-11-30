@@ -15,6 +15,8 @@ interface ComponentRendererProps {
   isSelected?: boolean;
   isConnected?: boolean;
   isDragging?: boolean;
+  /** On top of the breadboard but not plugged into its holes, so connected to nothing. */
+  isLooseOnBreadboard?: boolean;
 }
 
 const FILL_STYLE: React.CSSProperties = {
@@ -91,6 +93,7 @@ function sameComponentRender(previous: ComponentRendererProps, next: ComponentRe
     previous.isSelected === next.isSelected &&
     previous.isConnected === next.isConnected &&
     previous.isDragging === next.isDragging &&
+    previous.isLooseOnBreadboard === next.isLooseOnBreadboard &&
     a.component.id === b.component.id &&
     Boolean(a.component.mountedPlacement?.mounted) === Boolean(b.component.mountedPlacement?.mounted) &&
     a.definition === b.definition &&
@@ -112,6 +115,7 @@ function ComponentRenderer({
   isSelected = false,
   isConnected = true,
   isDragging = false,
+  isLooseOnBreadboard = false,
 }: ComponentRendererProps) {
   const { component, definition, rotation, size, isPowered, visualState } = node;
   const state = visualState;
@@ -343,7 +347,25 @@ function ComponentRenderer({
           </div>
         ) : null}
 
-        {showUnwiredBadge ? (
+        {isLooseOnBreadboard ? (
+          <>
+            <div
+              className="pointer-events-none absolute inset-[-5px] rounded-[16px] border-2 border-dashed border-amber-400/80"
+              aria-hidden="true"
+            />
+            <div className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-1 -translate-x-1/2">
+              <div
+                className="whitespace-nowrap rounded-full border border-amber-400/60 bg-amber-500/90 px-2 py-0.5 text-[10px] font-bold text-slate-950 shadow-[0_0_10px_rgba(245,158,11,0.45)]"
+                style={{ transform: `rotate(${-rotation}deg)` }}
+                data-loose-on-breadboard="true"
+              >
+                Not plugged in: drag it onto the holes
+              </div>
+            </div>
+          </>
+        ) : null}
+
+        {showUnwiredBadge && !isLooseOnBreadboard ? (
           <div
             className="pointer-events-none absolute -right-2 -top-2 z-20 flex h-5 w-5 items-center justify-center rounded-full border border-amber-500/50 bg-amber-500/20 text-[10px] font-bold text-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.4)]"
             title="Not wired"

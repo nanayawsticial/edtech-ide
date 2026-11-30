@@ -107,7 +107,7 @@ const breadboardMountingModule = loader.loadModule(path.join(srcRoot, 'lib', 'wi
 const { getBreadboardNodeEntries, getBreadboardContinuityEdges, getBreadboardContinuityGroups } = breadboardModel;
 const { getComponentDefinition, getComponentMountClassifications } = componentDefinitionsModule;
 const { NetlistEngine } = netlistModule;
-const { getBreadboardMountPreview } = breadboardMountingModule;
+const { getBreadboardMountPreview, findNearbyBreadboardMount } = breadboardMountingModule;
 const simulationCanvasSource = fs.readFileSync(path.join(srcRoot, 'components', 'ide', 'SimulationCanvas.tsx'), 'utf8');
 
 const entries = getBreadboardNodeEntries();
@@ -256,7 +256,7 @@ for (const rotation of [0, 90]) {
     for (let y = -40; y <= 160; y += 6) {
       const preview = getBreadboardMountPreview(resistor, { x, y, rotation }, [breadboard]);
       if (!preview) continue;
-      if (preview.isValid) resistorPlacements.valid.push({ rotation, nodes: preview.mappedPins.map((mapping) => mapping.nodeId) });
+      if (preview.isValid) resistorPlacements.valid.push({ rotation, x, y, nodes: preview.mappedPins.map((mapping) => mapping.nodeId) });
       else resistorPlacements.refused.push({ rotation, reason: preview.reason ?? '' });
     }
   }
@@ -290,6 +290,18 @@ assert.ok(
   resistorPlacements.refused.some(({ reason }) => reason.includes('would share one connected rail')),
   'A resistor lying along one power rail should be refused as shorted'
 );
+
+// Rotating a plugged-in resistor keeps it plugged in at the nearest holes that fit the new way
+// round (pressing R must not leave it lying on the board, unplugged).
+{
+  const flat = resistorPlacements.valid.filter(({ rotation, nodes }) => rotation === 0 && nodes.every(stripHalf));
+  assert.ok(flat.length > 0, 'There should be flat resistor placements in the strips');
+  const sample = flat[Math.floor(flat.length / 2)];
+  const turned = findNearbyBreadboardMount(resistor, { x: sample.x, y: sample.y, rotation: 90 }, [breadboard]);
+  assert.ok(turned?.isValid, 'A flat resistor turned upright should find holes nearby and stay plugged in');
+  const back = findNearbyBreadboardMount(resistor, { x: turned.position.x, y: turned.position.y, rotation: 0 }, [breadboard]);
+  assert.ok(back?.isValid, 'Turning it flat again should keep it plugged in too');
+}
 
 // A-E and F-J of a column are separate: the gap is not bridged by the breadboard itself.
 {

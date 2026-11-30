@@ -106,7 +106,10 @@ function SelectLanguageContent() {
     }
 
     if (isCircuitEntry) {
-      router.push("/projects/ide");
+      // Through the board step (which shows nothing): it swaps a board Circuit Lab cannot simulate,
+      // such as an ESP32 picked earlier in the code editor, for the Arduino Uno.
+      params.set("entry", "circuit-lab");
+      router.push(`/projects/select-board?${params.toString()}`);
       return;
     }
 

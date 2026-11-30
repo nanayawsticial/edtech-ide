@@ -98,7 +98,7 @@ export const BOARD_CONFIG: Record<string, BoardConfigItem> = {
         fqbn: null,
         supportsBrowserSimulation: false,
         supportLevel: 'partial',
-        supportNote: 'Browser upload expects a board that already has MicroPython firmware installed.',
+        supportNote: 'Install MicroPython once from the Device panel, then Upload saves main.py on the board.',
     },
     'ESP8266': {
         family: 'esp',
@@ -113,7 +113,7 @@ export const BOARD_CONFIG: Record<string, BoardConfigItem> = {
         fqbn: null,
         supportsBrowserSimulation: false,
         supportLevel: 'partial',
-        supportNote: 'Browser upload expects a board that already has MicroPython firmware installed.',
+        supportNote: 'Install MicroPython once from the Device panel, then Upload saves main.py on the board.',
     },
 
     'Raspberry Pi Pico': {
