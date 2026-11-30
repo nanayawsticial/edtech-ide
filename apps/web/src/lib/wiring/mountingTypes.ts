@@ -16,7 +16,6 @@ export interface ComponentFootprint {
   pins: FootprintPin[];
   referencePinId?: string;
   requiresTrenchCrossing?: boolean;
-  minColumnSpan?: number;
   allowedZones?: BreadboardZone[];
   supportedRotations?: number[];
 }

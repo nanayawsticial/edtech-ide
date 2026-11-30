@@ -14,8 +14,11 @@ export interface LessonPinConnection {
 }
 
 export interface LessonCheckContext {
-  /** Parts on the canvas, with their canonical type ('LED', 'BUTTON', 'RESISTOR', ...). */
-  components: Array<{ id: string; type: string }>;
+  /**
+   * Parts on the canvas, with their canonical type ('LED', 'BUTTON', 'RESISTOR', ...) and whether
+   * they are plugged into the breadboard.
+   */
+  components: Array<{ id: string; type: string; mounted?: boolean }>;
   /** componentId -> pinId -> connection, as the netlist resolves it. */
   connections: Record<string, Record<string, LessonPinConnection>>;
   /** Code made from the blocks, or in a typed-code project the learner's own files (drivers left out). */
@@ -165,6 +168,12 @@ export function describeCheck(check: StepCheck): string {
       const article = AN_PARTS.has(check.type) ? 'an' : 'a';
       return check.count === 1 ? `Add ${article} ${name}` : `Add ${check.count} ${name}s`;
     }
+    case 'mounted': {
+      const name = partLabel(check.type);
+      const count = check.count ?? 1;
+      const subject = count === 1 ? `${name[0].toUpperCase()}${name.slice(1)} is` : `${count} ${name}s are`;
+      return `${subject} plugged into the breadboard`;
+    }
     case 'wired': {
       const pinName = check.pin ? PIN_LABELS[check.type]?.[check.pin] ?? check.pin : null;
       const count = check.count ?? 1;
@@ -197,6 +206,8 @@ function evaluateOne(check: StepCheck, context: LessonCheckContext): boolean {
   switch (check.kind) {
     case 'parts':
       return context.components.filter((component) => component.type === check.type).length >= check.count;
+    case 'mounted':
+      return context.components.filter((component) => component.type === check.type && component.mounted).length >= (check.count ?? 1);
     case 'wired':
       return countWired(context, check.type, check.pin, check.to, Boolean(check.viaResistor)) >= (check.count ?? 1);
     case 'code':

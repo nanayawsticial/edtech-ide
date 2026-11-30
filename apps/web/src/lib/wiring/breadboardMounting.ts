@@ -432,21 +432,33 @@ function assessCandidate(
     });
   }
 
-  const minColumn = Math.min(...matchedNodes.map((node) => node.column));
-  const maxColumn = Math.max(...matchedNodes.map((node) => node.column));
   const zones = new Set(matchedNodes.map((node) => node.zone));
 
-  if (footprint.minColumnSpan !== undefined && maxColumn - minColumn < footprint.minColumnSpan) {
-    return createCandidateResult(
-      breadboardState,
-      candidatePlacement,
-      matchedNodes,
-      matchedAnchors,
-      totalError,
-      false,
-      `Component must span at least ${footprint.minColumnSpan + 1} holes`,
-      mappedPins
-    );
+  // Two legs in one connected strip (the five holes a-e or f-j of a column) or on one rail are
+  // joined by the breadboard itself, so the part is shorted out and does nothing. Legs in the same
+  // column on opposite sides of the centre gap are fine: a-e and f-j are not connected, which is
+  // how a resistor stands upright across the gap.
+  const pinIdByGroup = new Map<string, string>();
+  for (const [index, node] of matchedNodes.entries()) {
+    const pinId = mappedPins[index].pinId;
+    if (footprint.pins.find((candidate) => candidate.id === pinId)?.allowSharedNode) {
+      continue;
+    }
+
+    const otherPinId = pinIdByGroup.get(node.continuityGroupId);
+    if (otherPinId) {
+      return createCandidateResult(
+        breadboardState,
+        candidatePlacement,
+        matchedNodes,
+        matchedAnchors,
+        totalError,
+        false,
+        `Pins ${otherPinId} and ${pinId} would share one connected ${node.kind === 'rail' ? 'rail' : 'strip'}`,
+        mappedPins
+      );
+    }
+    pinIdByGroup.set(node.continuityGroupId, pinId);
   }
 
   if (footprint.requiresTrenchCrossing) {

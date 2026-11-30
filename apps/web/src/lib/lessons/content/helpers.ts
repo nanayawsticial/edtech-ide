@@ -121,7 +121,20 @@ export const STARTER_BOARD_PARTS = [
 ];
 
 export const WIRING_HINT =
-  'Click a pin or a breadboard hole to start a wire, then click where it should end. Any hole in the same breadboard column as a leg connects to that leg.';
+  'Click a pin or a breadboard hole to start a wire, then click where it should end. Any hole joined to a leg works: in the same column, on the same side of the gap (a-e or f-j).';
 
 export const PLACING_HINT =
   'Click a part in the Parts drawer, then click the canvas to place it. Drop a part onto the breadboard holes to plug it in.';
+
+// --- Wording for plugging parts into the breadboard ---
+
+/** How a breadboard joins its holes: said in the first plug-in step of each lesson. */
+export const BREADBOARD_EXPLAINED =
+  'Under the plastic, a breadboard joins its holes in groups. In each numbered column, holes a-e are joined, and holes f-j are joined, but the gap in the middle keeps the two halves apart. The long + and − rows along the edges are joined all the way along.';
+
+/** How to plug a part in, with what the canvas shows while dragging. */
+export const PLUG_IN_HOW =
+  'Drag the part onto the breadboard. The holes under its legs glow blue, with a dashed box around the holes each leg is joined to: let go and it plugs in. Red means that spot will not work: move it a little, or press R to turn it.';
+
+export const PLUG_IN_HINT =
+  'A part lying on top of the breadboard is not connected: its legs must sit in holes. Each leg needs its own column (or its own side of the gap): two legs in joined holes would be short-circuited.';

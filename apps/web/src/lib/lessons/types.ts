@@ -18,6 +18,11 @@ export type StepCheck = { label?: string } & (
   /** At least `count` parts of this component type are on the canvas. */
   | { kind: 'parts'; type: string; count: number }
   /**
+   * At least `count` (default 1) parts of this type are plugged into the breadboard: their legs sit
+   * in its holes, not just lying on top of it.
+   */
+  | { kind: 'mounted'; type: string; count?: number }
+  /**
    * Some part of `type` has `pin` (any pin when omitted) connected to the board pin `to`,
    * through the breadboard and jumper wires. With `viaResistor`, a resistor in between counts too.
    * With `count`, at least that many different parts must be wired this way.

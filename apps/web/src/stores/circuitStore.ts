@@ -392,8 +392,12 @@ export const useCircuitStore = create<CircuitStore>((set) => ({
             state.components
           );
 
+          // Turned this way it doesn't fit the holes here: it still turns, and comes out of the
+          // breadboard (unplugged) until it is dragged onto holes that fit. Ignoring the key
+          // made rotating a mounted part look broken.
           if (!preview?.isValid) {
-            return component;
+            didChange = true;
+            return { ...component, rotation: nextRotation, mountedPlacement: null };
           }
 
           didChange = true;

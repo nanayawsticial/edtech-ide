@@ -117,7 +117,11 @@ function useLessonCheckContext(): Omit<LessonCheckContext, 'observations'> & { c
   const fileNames = useMemo(() => files.filter((file) => file.type !== 'folder').map((file) => file.name), [files]);
 
   return useMemo(() => {
-    const typed = components.map((component) => ({ id: component.id, type: normalizeComponentType(component.type) }));
+    const typed = components.map((component) => ({
+      id: component.id,
+      type: normalizeComponentType(component.type),
+      mounted: Boolean(component.mountedPlacement?.mounted),
+    }));
     return {
       components: typed,
       componentTypes: Object.fromEntries(typed.map((component) => [component.id, component.type])),
