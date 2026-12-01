@@ -17,10 +17,15 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useEditorStore, type FileItem } from '@/stores/editorStore';
 import { useSplitViewEventBus } from './split-view/SplitViewEventBus';
 import { fadeInUp } from '@/components/ui/motion';
+import { CIRCUIT_FILE_NAME } from '@/lib/circuit/circuitSerializer';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type UITreeNode = FileItem & { children?: UITreeNode[] };
+
+function isInternalProjectFile(file: FileItem) {
+  return file.type === 'blockly' || file.name === 'main.blockly' || file.name === CIRCUIT_FILE_NAME;
+}
 
 function inferFileType(filename: string): string {
     const lower = filename.toLowerCase();
@@ -256,7 +261,9 @@ export default function FileExplorer() {
     const tree: UITreeNode[] = [];
     const childrenMap: Record<string, UITreeNode[]> = {};
 
-    files.forEach((file) => {
+    // main.blockly (the blocks' layout) and circuit.json (the Circuit Lab parts) are the app's own
+    // files: saved with the project, but not something to open or edit, so they are not listed.
+    files.filter((file) => !isInternalProjectFile(file)).forEach((file) => {
       if (file.parentId) {
         if (!childrenMap[file.parentId]) childrenMap[file.parentId] = [];
         childrenMap[file.parentId].push({ ...file });

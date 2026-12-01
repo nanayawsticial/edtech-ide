@@ -767,6 +767,22 @@ textarea {
   font: inherit;
 }
 
+/* Every theme is dark, but Windows draws an open <select> list with a white background, so the
+   light option text was unreadable (the baud rate list). Dark lists, in the theme's menu colour. */
+select {
+  color-scheme: dark;
+}
+
+select option,
+select optgroup {
+  background-color: var(--ui-menu-bg);
+  color: var(--ui-color-text);
+}
+
+select option:checked {
+  background-color: color-mix(in srgb, var(--ui-color-primary) 45%, var(--ui-menu-bg));
+}
+
 .ui-page-shell {
   position: relative;
   background: var(--ui-shell-background);

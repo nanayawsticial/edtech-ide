@@ -155,6 +155,55 @@ function StepChecklist({ step, context }: { step: LessonStep; context: LessonChe
   );
 }
 
+/** The lesson's activities, ticked when finished; any of them can be opened (they are not locked). */
+function ActivityList({
+  activities,
+  currentIndex,
+  completedActivities,
+  onOpen,
+}: {
+  activities: LessonActivity[];
+  currentIndex: number;
+  completedActivities: Record<string, true>;
+  onOpen: (index: number) => void;
+}) {
+  const done = activities.filter((item) => completedActivities[item.id]).length;
+  return (
+    <div className="mb-3 rounded-xl border border-white/10 bg-white/[0.03] p-2">
+      <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+        Activities · {done} of {activities.length} done
+      </p>
+      <ol className="space-y-0.5">
+        {activities.map((item, index) => {
+          const finished = Boolean(completedActivities[item.id]);
+          const current = index === currentIndex;
+          return (
+            <li key={item.id}>
+              <button
+                type="button"
+                onClick={() => onOpen(index)}
+                aria-current={current ? 'step' : undefined}
+                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition ${
+                  current ? 'bg-indigo-500/20 text-white' : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                }`}
+              >
+                <span
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                    finished ? 'bg-emerald-500/25 text-emerald-200' : 'bg-white/10 text-slate-300'
+                  }`}
+                >
+                  {finished ? <Check size={12} /> : index + 1}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{item.title}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
 function ActivityIntro({ activity, onStart }: { activity: LessonActivity; onStart: () => void }) {
   return (
     <div className="space-y-3">
@@ -519,6 +568,7 @@ export default function LessonPanel() {
   const endLesson = useLessonStore((state) => state.endLesson);
   const setMinimized = useLessonStore((state) => state.setMinimized);
   const completeActivity = useLessonStore((state) => state.completeActivity);
+  const completedActivities = useLessonStore((state) => state.completedActivities);
   const panelOffset = useLessonStore((state) => state.panelOffset);
   const setPanelOffset = useLessonStore((state) => state.setPanelOffset);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -653,7 +703,17 @@ export default function LessonPanel() {
       ) : (
         <div className="mt-3 max-h-[min(60vh,520px)] min-h-0 flex-1 overflow-y-auto pr-1">
           {stepIndex < 0 ? (
-            <ActivityIntro activity={activity} onStart={() => goTo(activityIndex, 0)} />
+            <>
+              {lesson.activities.length > 1 ? (
+                <ActivityList
+                  activities={lesson.activities}
+                  currentIndex={activityIndex}
+                  completedActivities={completedActivities}
+                  onOpen={(index) => goTo(index, -1)}
+                />
+              ) : null}
+              <ActivityIntro activity={activity} onStart={() => goTo(activityIndex, 0)} />
+            </>
           ) : isSummary ? (
             <div className="space-y-3">
               <p className="flex items-center gap-2 text-[15px] font-semibold text-emerald-300">

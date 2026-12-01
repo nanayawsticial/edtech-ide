@@ -1,6 +1,10 @@
 "use client";
 
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { getLesson } from '@/lib/lessons';
+import { getLessonProgress } from '@/lib/lessons/progress';
+import { useLessonStore } from '@/stores/lessonStore';
 import { motion } from 'framer-motion';
 import MainLayout from '@/components/layout/MainLayout';
 import { Button } from '@/components/ui/Button';
@@ -13,6 +17,7 @@ import { ArrowRight, BookOpen, CircuitBoard, Cpu, GraduationCap, Sparkles } from
 
 export interface CatalogLesson {
   id: string;
+  slug?: string;
   title: string;
   summary: string;
 }
@@ -34,6 +39,17 @@ const icons = {
 
 export function CoursesCatalogView({ tracks }: { tracks: CatalogTrack[] }) {
   const router = useRouter();
+  // Progress is in this computer's storage: counted once mounted, so the first render matches the server's.
+  const completedActivities = useLessonStore((state) => state.completedActivities);
+  const [hasMounted, setHasMounted] = useState(false);
+  useEffect(() => setHasMounted(true), []);
+  const completedIn = (track: CatalogTrack) =>
+    hasMounted
+      ? track.lessons.filter((lesson) => {
+          const guide = getLesson(lesson.slug);
+          return guide ? getLessonProgress(guide, completedActivities).complete : false;
+        }).length
+      : 0;
 
   return (
     <MainLayout>
@@ -101,9 +117,15 @@ export function CoursesCatalogView({ tracks }: { tracks: CatalogTrack[] }) {
                         <span className='inline-flex rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-300'>
                           {track.lessonCount} {track.lessonCount === 1 ? 'lesson' : 'lessons'}
                         </span>
-                        <span className='inline-flex rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-300'>
-                          Recommended start
-                        </span>
+                        {completedIn(track) > 0 ? (
+                          <span className='inline-flex rounded-full border border-emerald-400/40 bg-emerald-400/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-100'>
+                            {completedIn(track)} completed
+                          </span>
+                        ) : (
+                          <span className='inline-flex rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-300'>
+                            Recommended start
+                          </span>
+                        )}
                       </div>
 
                       <div className='space-y-2'>
