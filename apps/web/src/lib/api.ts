@@ -114,6 +114,25 @@ function getOwnApiPath(path: string) {
     return null;
 }
 
+/**
+ * Adds the signed-in learner's token to a request that does not carry one, so every API call
+ * (compiling, libraries, projects) is made as that learner. The server refuses to compile without it.
+ */
+function withSignInToken(options?: RequestInit): RequestInit | undefined {
+    if (typeof window === 'undefined') return options;
+    let token: string | null = null;
+    try {
+        token = window.localStorage.getItem('token');
+    } catch {
+        return options;
+    }
+    if (!token) return options;
+    const headers = new Headers(options?.headers);
+    if (headers.has('Authorization')) return options;
+    headers.set('Authorization', `Bearer ${token}`);
+    return { ...options, headers };
+}
+
 export async function apiFetch(path: string, options?: RequestInit) {
     // The desktop app has no API server: its own module answers /api/* locally (see lib/desktop).
     if (isDesktopApp()) {
@@ -124,6 +143,7 @@ export async function apiFetch(path: string, options?: RequestInit) {
     }
 
     const url = buildApiUrl(path);
+    options = withSignInToken(options);
 
     try {
         return await fetch(url, options);

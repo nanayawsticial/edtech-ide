@@ -1,22 +1,23 @@
 {
-    "name":  "edtech-api",
-    "version":  "1.0.0",
-    "description":  "EdTech IDE Node API",
-    "main":  "index.js",
-    "scripts":  {
-                    "start":  "node index.js",
-                    "dev":  "nodemon index.js",
-                    "dev:fast":  "node index.js",
-                    "start:stable":  "node index.js"
-                },
-    "dependencies":  {
-                         "express":  "^4.18.2",
-                         "cors":  "^2.8.5",
-                         "@prisma/client":  "^5.22.0",
-                         "bcryptjs":  "^2.4.3",
-                         "jsonwebtoken":  "^9.0.2"
-                     },
-    "devDependencies":  {
-                            "nodemon":  "^3.0.0"
-                        }
+    "name": "edtech-api",
+    "version": "1.0.0",
+    "description": "EdTech IDE Node API",
+    "main": "index.js",
+    "scripts": {
+        "start": "node index.js",
+        "dev": "nodemon index.js",
+        "dev:fast": "node index.js",
+        "start:stable": "node index.js"
+    },
+    "dependencies": {
+        "@prisma/client": "^5.22.0",
+        "bcryptjs": "^2.4.3",
+        "cors": "^2.8.5",
+        "express": "^4.18.2",
+        "express-rate-limit": "8.7.4",
+        "jsonwebtoken": "^9.0.2"
+    },
+    "devDependencies": {
+        "nodemon": "^3.0.0"
+    }
 }

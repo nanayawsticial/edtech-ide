@@ -21,7 +21,8 @@ const editorMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: 'Sticial Studio',
+  // Each page names itself in its own layout (title: 'Dashboard'), shown as "Dashboard · Sticial Studio".
+  title: { default: 'Sticial Studio', template: '%s · Sticial Studio' },
   description: 'Educational block and text coding platform for hardware projects',
 };
 
