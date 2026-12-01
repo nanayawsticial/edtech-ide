@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import MainLayout from '@/components/layout/MainLayout';
@@ -11,7 +11,9 @@ import { PageLayout } from '@/components/ui/PageLayout';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { fadeInUp } from '@/components/ui/motion';
 import { getLesson } from '@/lib/lessons';
-import { ArrowLeft, ArrowRight, BookOpen, CircuitBoard, Cpu, GraduationCap, Sparkles } from 'lucide-react';
+import { getLessonProgress, type LessonProgress } from '@/lib/lessons/progress';
+import { useLessonStore } from '@/stores/lessonStore';
+import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, CircuitBoard, Cpu, GraduationCap, Sparkles } from 'lucide-react';
 
 interface CourseLesson {
   id: string;
@@ -46,7 +48,9 @@ function buildLessonHref(lesson: CourseLesson) {
   return `/projects/start?mode=${lesson.mode}&board=${encodeURIComponent(lesson.board)}&language=${lesson.language}&generator=${lesson.generator}&environment=${lesson.environment}&name=${encodeURIComponent(lesson.title)}&lesson=${encodeURIComponent(lesson.slug)}`;
 }
 
-function getLessonStatus(index: number) {
+function getLessonStatus(index: number, progress: LessonProgress | null) {
+  if (progress?.complete) return 'Completed';
+  if (progress && progress.done > 0) return `In progress · ${progress.done} of ${progress.total}`;
   if (index === 0) return 'Recommended first';
   return 'Available';
 }
@@ -54,16 +58,35 @@ function getLessonStatus(index: number) {
 export function CourseTrackView({ track }: { track: CourseTrack }) {
   const router = useRouter();
   const Icon = icons[track.slug as keyof typeof icons] || BookOpen;
-  const firstLesson = track.lessons[0] ?? null;
+  // Progress lives in this computer's storage, which the server cannot read: shown once mounted, so
+  // the first render matches the server's.
+  const completedActivities = useLessonStore((state) => state.completedActivities);
+  const [hasMounted, setHasMounted] = useState(false);
+  useEffect(() => setHasMounted(true), []);
+  const progressBySlug = useMemo(() => {
+    const result: Record<string, LessonProgress | null> = {};
+    for (const lesson of track.lessons) {
+      const guide = getLesson(lesson.slug);
+      result[lesson.slug] = hasMounted && guide ? getLessonProgress(guide, completedActivities) : null;
+    }
+    return result;
+  }, [completedActivities, hasMounted, track.lessons]);
+  const completedLessonCount = track.lessons.filter((lesson) => progressBySlug[lesson.slug]?.complete).length;
+  const startedAny = track.lessons.some((lesson) => (progressBySlug[lesson.slug]?.done ?? 0) > 0);
+  // After the learner has begun: the first lesson not finished yet.
+  const nextLesson = startedAny ? track.lessons.find((lesson) => !progressBySlug[lesson.slug]?.complete) ?? null : null;
+  const firstLesson = nextLesson ?? track.lessons[0] ?? null;
   const firstLessonHref = firstLesson ? buildLessonHref(firstLesson) : null;
 
   const summaryPills = useMemo(
     () => [
-      `${track.lessonCount} lesson${track.lessonCount === 1 ? '' : 's'}`,
+      completedLessonCount > 0
+        ? `${completedLessonCount} of ${track.lessonCount} lessons completed`
+        : `${track.lessonCount} lesson${track.lessonCount === 1 ? '' : 's'}`,
       track.subtitle,
       firstLesson ? firstLesson.board : 'Workspace ready',
     ],
-    [firstLesson, track.lessonCount, track.subtitle]
+    [completedLessonCount, firstLesson, track.lessonCount, track.subtitle]
   );
 
   return (
@@ -103,7 +126,7 @@ export function CourseTrackView({ track }: { track: CourseTrack }) {
               <div className='flex flex-wrap gap-3'>
                 {firstLessonHref ? (
                   <Button icon={<ArrowRight size={18} />} onClick={() => router.push(firstLessonHref)}>
-                    Start First Lesson
+                    {nextLesson ? 'Continue' : 'Start First Lesson'}
                   </Button>
                 ) : null}
                 <Button variant='inverse' icon={<ArrowLeft size={18} />} onClick={() => router.push('/courses')}>
@@ -129,7 +152,8 @@ export function CourseTrackView({ track }: { track: CourseTrack }) {
             <div className='grid gap-5 xl:grid-cols-2'>
               {track.lessons.map((lesson, index) => {
                 const href = buildLessonHref(lesson);
-                const status = getLessonStatus(index);
+                const progress = progressBySlug[lesson.slug];
+                const status = getLessonStatus(index, progress);
                 const guide = getLesson(lesson.slug);
 
                 return (
@@ -150,7 +174,16 @@ export function CourseTrackView({ track }: { track: CourseTrack }) {
                             Step-by-step · {guide.activities.length} {guide.activities.length === 1 ? 'activity' : 'activities'}
                           </span>
                         ) : null}
-                        <span className='inline-flex rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-300'>
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] ${
+                            progress?.complete
+                              ? 'border-emerald-400/40 bg-emerald-400/20 text-emerald-100'
+                              : progress && progress.done > 0
+                                ? 'border-amber-300/30 bg-amber-300/15 text-amber-100'
+                                : 'border-white/10 bg-white/[0.04] text-slate-300'
+                          }`}
+                        >
+                          {progress?.complete ? <CheckCircle2 size={12} aria-hidden='true' /> : null}
                           {status}
                         </span>
                         <span className='inline-flex rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-300'>

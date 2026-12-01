@@ -130,6 +130,8 @@ export default function BlockEditor({
   const setToolboxLearningLevel = useBlocklyStore((state) => state.setToolboxLearningLevel);
 
   const [workspaceBlockTypes, setWorkspaceBlockTypes] = useState<string[]>([]);
+  // Blocks the learner added: a new program already holds "on start" and "forever", which do not count.
+  const [addedBlockCount, setAddedBlockCount] = useState(0);
   // Block <-> code line map for the code preview (see lib/blockly/codeLineMap.ts). The selected
   // block's ancestry is kept so a selected value block can highlight its parent statement's lines.
   const [blockLineRanges, setBlockLineRanges] = useState<BlockLineRanges>({});
@@ -258,6 +260,7 @@ export default function BlockEditor({
   const syncBlockCount = useCallback(() => {
     if (!workspaceRef.current) {
       setBlockCount(0);
+      setAddedBlockCount(0);
       setWorkspaceBlockTypes((current) => (current.length === 0 ? current : []));
       return;
     }
@@ -269,6 +272,7 @@ export default function BlockEditor({
     const nextTypes = Array.from(new Set(blocks.map((block) => block.type))).sort();
 
     setBlockCount(count);
+    setAddedBlockCount(blocks.filter((block) => !ROOT_FLOW_BLOCK_TYPES.has(block.type)).length);
     setWorkspaceBlockTypes((current) => (stringArrayEqual(current, nextTypes) ? current : nextTypes));
   }, [setBlockCount]);
 
@@ -783,7 +787,7 @@ const handleGenerate = useCallback((force = false) => {
     workspaceRef.current?.getFlyout()?.getWorkspace()?.scrollbar?.resize();
   }, []);
 
-  const workspaceLooksEmpty = blockCount <= 1;
+  const workspaceLooksEmpty = addedBlockCount === 0;
 
   const guidedToolboxCategories = useMemo<GuidedToolboxCategorySummary[]>(
     () =>
@@ -897,9 +901,16 @@ const handleGenerate = useCallback((force = false) => {
     ]
   );
 
+  // Ticked once the learner clicks one of their own blocks with the code showing (not just because
+  // the code panel is open, which it is by default).
+  const [hasComparedCode, setHasComparedCode] = useState(false);
+  const selectedIsOwnBlock = selectedBlockAncestry.length > 0 && !workspaceLooksEmpty;
+  if (!hasComparedCode && showCodePanel && selectedIsOwnBlock) {
+    setHasComparedCode(true);
+  }
   const coachMilestones = useMemo(
-    () => getCoachMilestones({ workspaceLooksEmpty, hasRootFlowBlock, hasPreviewWarning, hasTimingBlock, showCodePanel }),
-    [hasPreviewWarning, hasRootFlowBlock, hasTimingBlock, showCodePanel, workspaceLooksEmpty]
+    () => getCoachMilestones({ workspaceLooksEmpty, hasRootFlowBlock, hasPreviewWarning, hasTimingBlock, showCodePanel, hasComparedCode }),
+    [hasComparedCode, hasPreviewWarning, hasRootFlowBlock, hasTimingBlock, showCodePanel, workspaceLooksEmpty]
   );
   const [isCoachOpen, setIsCoachOpen] = useState(true);
 

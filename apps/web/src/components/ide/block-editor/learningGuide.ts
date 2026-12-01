@@ -146,12 +146,15 @@ export type CoachMilestone = { id: string; label: string; done: boolean };
 
 /** The coach card checklist: the same stages the learning guide walks through, ticked off live. */
 export function getCoachMilestones(
-  input: Pick<LearningGuideInput, 'workspaceLooksEmpty' | 'hasRootFlowBlock' | 'hasPreviewWarning' | 'hasTimingBlock' | 'showCodePanel'>
+  input: Pick<LearningGuideInput, 'workspaceLooksEmpty' | 'hasRootFlowBlock' | 'hasPreviewWarning' | 'hasTimingBlock' | 'showCodePanel'> & {
+    /** The learner clicked one of their blocks while the code was showing (its lines light up). */
+    hasComparedCode: boolean;
+  }
 ): CoachMilestone[] {
   return [
     { id: 'add', label: 'Add a block from Output or Your Circuit', done: !input.workspaceLooksEmpty },
     { id: 'flow', label: 'Snap it inside setup or loop', done: !input.workspaceLooksEmpty && input.hasRootFlowBlock && !input.hasPreviewWarning },
     { id: 'wait', label: 'Add a wait so changes are easy to see', done: input.hasTimingBlock },
-    { id: 'code', label: 'Compare your blocks with the code', done: input.showCodePanel },
+    { id: 'code', label: 'Compare your blocks with the code', done: input.hasComparedCode },
   ];
 }
