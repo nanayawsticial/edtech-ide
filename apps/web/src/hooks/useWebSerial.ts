@@ -45,6 +45,7 @@ export function useWebSerial() {
     installMicroPython,
     flashEspProgram,
     restartEspBoard: transport.restartEspBoard,
+    resetBoard: transport.resetBoard,
     clearMessages,
     addMessage,
   }), [
@@ -52,6 +53,7 @@ export function useWebSerial() {
     installMicroPython,
     isInstallingMicroPython,
     transport.restartEspBoard,
+    transport.resetBoard,
     addMessage,
     clearMessages,
     executeMicroPythonRaw,
