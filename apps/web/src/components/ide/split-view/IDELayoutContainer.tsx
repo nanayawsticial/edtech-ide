@@ -45,6 +45,9 @@ import { IDEErrorBoundary } from '../ErrorBoundary';
 import SaveProjectModal from './SaveProjectModal';
 import NewSketchDialog from './NewSketchDialog';
 import { getResponsiveShellPanelWidths } from './constants';
+
+/** Where the side panels' dragged widths are remembered. */
+const PANEL_WIDTHS_KEY = 'edtech:ide-panel-widths';
 import { useSplitViewEventBus } from './SplitViewEventBus';
 import { useEditorOrchestrator } from './EditorOrchestrator';
 import { useCircuitOrchestrator } from './CircuitOrchestrator';
@@ -167,7 +170,35 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
   const shouldShowCodeGuidance = !editor.isBlockMode && (
     editor.environment === 'virtual' ? circuit.virtualComponentCount === 0 : editor.sourceCode.trim().length === 0
   );
-  const shellPanelWidths = useMemo(() => getResponsiveShellPanelWidths(layout.viewportWidth), [layout.viewportWidth]);
+  const automaticPanelWidths = useMemo(() => getResponsiveShellPanelWidths(layout.viewportWidth), [layout.viewportWidth]);
+  // Widths the learner dragged the side panels to (remembered); otherwise they follow the window size.
+  const [draggedPanelWidths, setDraggedPanelWidths] = React.useState<{ left?: number; right?: number }>({});
+  React.useEffect(() => {
+    try {
+      const stored = JSON.parse(window.localStorage.getItem(PANEL_WIDTHS_KEY) ?? '{}') as { left?: unknown; right?: unknown };
+      setDraggedPanelWidths({
+        left: typeof stored.left === 'number' ? stored.left : undefined,
+        right: typeof stored.right === 'number' ? stored.right : undefined,
+      });
+    } catch {
+      // Nothing saved, or storage blocked: automatic widths.
+    }
+  }, []);
+  const updatePanelWidth = React.useCallback((side: 'left' | 'right', width: number | undefined) => {
+    setDraggedPanelWidths((current) => {
+      const next = { ...current, [side]: width };
+      try {
+        window.localStorage.setItem(PANEL_WIDTHS_KEY, JSON.stringify(next));
+      } catch {
+        // The width then lasts until the app closes.
+      }
+      return next;
+    });
+  }, []);
+  const shellPanelWidths = {
+    left: draggedPanelWidths.left ?? automaticPanelWidths.left,
+    right: draggedPanelWidths.right ?? automaticPanelWidths.right,
+  };
 
 
   const rightViews = useMemo<IdeRightContextView[]>(() => {
@@ -765,6 +796,10 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
               rightCollapsed={layout.rightCollapsed}
               leftWidth={shellPanelWidths.left}
               rightWidth={shellPanelWidths.right}
+              onLeftWidthChange={(width) => updatePanelWidth('left', width)}
+              onRightWidthChange={(width) => updatePanelWidth('right', width)}
+              onResetLeftWidth={() => updatePanelWidth('left', undefined)}
+              onResetRightWidth={() => updatePanelWidth('right', undefined)}
             />
           </div>
 

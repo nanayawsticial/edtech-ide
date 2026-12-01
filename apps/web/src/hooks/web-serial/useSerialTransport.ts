@@ -27,7 +27,8 @@ export interface SerialTransportController {
   connect: (baudRate?: number) => Promise<ConnectResult>;
   disconnect: () => Promise<void>;
   setBaudRate: (baudRate: number) => Promise<void>;
-  writeText: (text: string) => Promise<void>;
+  /** Sends a line typed in the Serial Monitor, followed by `lineEnding` (a newline unless chosen otherwise). */
+  writeText: (text: string, lineEnding?: string) => Promise<void>;
   writeBytes: (data: Uint8Array) => Promise<void>;
   setChunkListener: (listener: SerialChunkListener) => void;
   pauseDecodedReadPipeline: () => Promise<void>;
@@ -38,6 +39,11 @@ export interface SerialTransportController {
    * high by DTR), so it starts its program normally: not held in reset, not left in install mode.
    */
   restartEspBoard: () => Promise<void>;
+  /**
+   * Restarts the connected board from the Serial Monitor, without unplugging it: an ESP board
+   * through its EN/BOOT lines, an Arduino by switching DTR off and on (its auto-reset).
+   */
+  resetBoard: (family: 'arduino' | 'esp' | 'raspberry' | null) => Promise<boolean>;
 }
 
 interface UseSerialTransportOptions {
@@ -339,9 +345,9 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
     }
   }, [addMessage]);
 
-  const writeText = useCallback(async (text: string) => {
+  const writeText = useCallback(async (text: string, lineEnding: string = '\n') => {
     const encoder = new TextEncoder();
-    await writeBytes(encoder.encode(`${text}\n`));
+    await writeBytes(encoder.encode(`${text}${lineEnding}`));
     addMessage('sent', text);
   }, [addMessage, writeBytes]);
 
@@ -410,6 +416,29 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
     }
   }, []);
 
+  const resetBoard = useCallback(async (family: 'arduino' | 'esp' | 'raspberry' | null) => {
+    const port = portRef.current as (SerialPort & {
+      setSignals?: (signals: { dataTerminalReady?: boolean; requestToSend?: boolean }) => Promise<void>;
+    }) | null;
+    if (!port?.setSignals) return false;
+    try {
+      if (family === 'esp') {
+        // RTS on by itself holds EN (reset) low; with both off the board runs normally.
+        await port.setSignals({ dataTerminalReady: false, requestToSend: true });
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+      } else {
+        // Arduino boards restart when DTR comes on (through a capacitor to RESET). A Pico ignores it.
+        await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   return {
     isConnected,
     connectedBoard,
@@ -434,5 +463,6 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
     resumeDecodedReadPipeline,
     reopenPort,
     restartEspBoard,
+    resetBoard,
   };
 }
