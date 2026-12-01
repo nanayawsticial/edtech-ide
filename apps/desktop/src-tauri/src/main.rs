@@ -176,14 +176,51 @@ fn ensure_esp32_core_blocking(app: &AppHandle, core: &str) -> Result<String, Str
             index.stderr.trim()
         ));
     }
-    let installed = run_cli_with_downloads(app, &to_args(&["core", "install", core]), Some(&downloads))?;
-    if installed.code != 0 {
-        return Err(format!("Could not install the ESP32 tools ({core}). {}", installed.stderr.trim()));
+    // An install left running by an earlier app window (closed or restarted during the long first
+    // download) keeps going on its own and holds the files it is writing: arduino-cli then calls them
+    // "corrupted" and cannot replace them. Wait for it instead of failing: once it finishes, the core
+    // is installed and this one has nothing left to do. Up to about 15 minutes.
+    let mut last_error = String::new();
+    for attempt in 0..30 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_secs(30));
+            if core_installed(app, core)? {
+                return Ok("Installed the ESP32 tools on this computer (first ESP32 compile only).".into());
+            }
+        }
+        let installed = run_cli_with_downloads(app, &to_args(&["core", "install", core]), Some(&downloads))?;
+        if installed.code == 0 {
+            return Ok("Installed the ESP32 tools on this computer (first ESP32 compile only).".into());
+        }
+        last_error = installed.stderr.trim().to_string();
+        if !install_blocked_by_another(&last_error) {
+            break;
+        }
     }
-    Ok("Installed the ESP32 tools on this computer (first ESP32 compile only).".into())
+    if install_blocked_by_another(&last_error) {
+        return Err(
+            "Another download of the ESP32 tools is still running, probably from before Sticial Studio was closed or restarted. \
+             Leave the app open and click Verify again in a few minutes; restarting the computer also stops it."
+                .into(),
+        );
+    }
+    Err(format!("Could not install the ESP32 tools ({core}). {last_error}"))
 }
 
+/// arduino-cli's messages when another arduino-cli has the download or the tools folder open.
+fn install_blocked_by_another(stderr: &str) -> bool {
+    let text = stderr.to_lowercase();
+    text.contains("being used by another process")
+        || text.contains("corrupted archive")
+        || text.contains("access is denied")
+        || text.contains("locked")
+}
+
+/// One tools install at a time (two Verify clicks would otherwise start two installs).
+static CORE_INSTALL_LOCK: Mutex<()> = Mutex::new(());
+
 fn ensure_core_blocking(app: &AppHandle, core: &str) -> Result<String, String> {
+    let _installing = CORE_INSTALL_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if core_installed(app, core)? {
         return Ok(String::new());
     }
