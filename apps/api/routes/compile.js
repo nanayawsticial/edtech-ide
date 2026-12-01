@@ -13,7 +13,21 @@ const ARDUINO_FQBN_MAP = {
   'Arduino Nano': 'arduino:avr:nano',
   'Arduino Mega': 'arduino:avr:mega',
   'Arduino Leonardo': 'arduino:avr:leonardo',
+  'ESP32 (C++)': 'esp32:esp32:esp32',
 };
+
+/**
+ * An ESP32 build's whole flash image (bootloader, partition table and program, written at address
+ * 0), as hex. arduino-cli pads it to the full 4 MB with erased bytes (0xFF): those are cut off, so
+ * an upload only writes the few hundred KB that hold something.
+ */
+async function readEspFlashImageHex(buildPath, sketchName) {
+  const image = await fs.readFile(path.join(buildPath, `${sketchName}.ino.merged.bin`));
+  let end = image.length;
+  while (end > 0 && image[end - 1] === 0xff) end -= 1;
+  end = Math.min(image.length, Math.ceil(end / 4) * 4);
+  return image.subarray(0, end).toString('hex');
+}
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -163,10 +177,15 @@ router.post('/arduino', async (req, res) => {
       const normalizedStdout = rewriteCompileLogPaths(stdout, sketchDir, compilePlan);
       const normalizedStderr = rewriteCompileLogPaths(stderr, sketchDir, compilePlan);
       let hex = null;
+      let binHex = null;
 
       if (!error) {
         try {
-          hex = await fs.readFile(path.join(buildPath, `${sketchName}.ino.hex`), 'utf8');
+          if (fqbn.startsWith('esp32:')) {
+            binHex = await readEspFlashImageHex(buildPath, sketchName);
+          } else {
+            hex = await fs.readFile(path.join(buildPath, `${sketchName}.ino.hex`), 'utf8');
+          }
         } catch (hexError) {
           logApiEvent('warn', 'Hex extraction failed after successful compile', {
             requestId: req.requestId,
@@ -208,6 +227,9 @@ router.post('/arduino', async (req, res) => {
         fqbn,
         log: normalizedStdout,
         hex,
+        // ESP32 boards: the flash image to write at address 0 (see readEspFlashImageHex).
+        binHex,
+        binAddress: binHex ? 0 : undefined,
         requestId: req.requestId,
         degraded: false,
         capability: 'arduino-cli',
