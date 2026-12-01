@@ -2,6 +2,7 @@
 
 import React from "react";
 import { Cpu, Wifi, WifiOff } from "lucide-react";
+import { useAppVersion } from "@/lib/desktop/useAppVersion";
 
 interface IdeStatusBarProps {
   boardName: string;
@@ -17,10 +18,16 @@ export default function IdeStatusBar({
   connectedBoardName,
   leftMessage = "Ready.",
 }: IdeStatusBarProps) {
+  const appVersion = useAppVersion();
   return (
     <div className="flex h-7 w-full items-center justify-between border-t border-[color:var(--ui-border-soft)] bg-[color:var(--ui-surface-quiet)]/95 px-4 text-[11px] font-medium tracking-wide text-[var(--ui-color-text-muted)] shadow-inner">
       <div className="flex items-center gap-4">
         <span>{leftMessage}</span>
+        {appVersion ? (
+          <span className="text-[var(--ui-color-text-soft)]" title="The version of Sticial Studio you are using">
+            Sticial Studio {appVersion}
+          </span>
+        ) : null}
       </div>
 
       <div className="flex items-center gap-4">
