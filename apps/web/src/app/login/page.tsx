@@ -164,10 +164,11 @@ export default function LoginPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-[0.18em] text-[color:var(--ui-color-text-soft)]">Email address</label>
+            <label htmlFor="login-email-address" className="text-xs font-semibold uppercase tracking-[0.18em] text-[color:var(--ui-color-text-soft)]">Email address</label>
             <div className="relative">
               <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-[color:var(--ui-color-text-soft)]" size={18} />
               <input
+                id="login-email-address"
                 type="email"
                 required
                 value={email}
@@ -179,10 +180,11 @@ export default function LoginPage() {
           </div>
 
           <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-[0.18em] text-[color:var(--ui-color-text-soft)]">Password</label>
+            <label htmlFor="login-password" className="text-xs font-semibold uppercase tracking-[0.18em] text-[color:var(--ui-color-text-soft)]">Password</label>
             <div className="relative">
               <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-[color:var(--ui-color-text-soft)]" size={18} />
               <input
+                id="login-password"
                 type="password"
                 required
                 value={password}

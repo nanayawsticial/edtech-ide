@@ -9,11 +9,11 @@
         "packages/*"
     ],
     "scripts": {
-        "dev": "next dev",
+        "dev": "npm run dev --workspace web",
         "dev:full": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/dev-all.ps1",
         "dev:fast": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/dev-fast.ps1",
-        "build": "next build",
-        "start": "next start",
+        "build": "npm run build --workspace web",
+        "start": "npm run start --workspace web",
         "lint": "npm run lint --workspace web",
         "generate": "prisma generate",
         "db:seed": "node prisma/seed.js",
@@ -28,5 +28,8 @@
     },
     "devDependencies": {
         "prisma": "^5.0.0"
+    },
+    "overrides": {
+        "qs": "6.16.2"
     }
 }

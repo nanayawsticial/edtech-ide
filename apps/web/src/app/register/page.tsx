@@ -107,10 +107,11 @@ export default function RegisterPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-[0.18em] text-white/48">Full name</label>
+            <label htmlFor="register-full-name" className="text-xs font-semibold uppercase tracking-[0.18em] text-white/48">Full name</label>
             <div className="relative">
               <User className="absolute left-4 top-1/2 -translate-y-1/2 text-white/34" size={18} />
               <input
+                id="register-full-name"
                 type="text"
                 required
                 value={name}
@@ -122,10 +123,11 @@ export default function RegisterPage() {
           </div>
 
           <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-[0.18em] text-white/48">Email address</label>
+            <label htmlFor="register-email-address" className="text-xs font-semibold uppercase tracking-[0.18em] text-white/48">Email address</label>
             <div className="relative">
               <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-white/34" size={18} />
               <input
+                id="register-email-address"
                 type="email"
                 required
                 value={email}
@@ -137,10 +139,11 @@ export default function RegisterPage() {
           </div>
 
           <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-[0.18em] text-white/48">Password</label>
+            <label htmlFor="register-password" className="text-xs font-semibold uppercase tracking-[0.18em] text-white/48">Password</label>
             <div className="relative">
               <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-white/34" size={18} />
               <input
+                id="register-password"
                 type="password"
                 required
                 value={password}
@@ -153,10 +156,11 @@ export default function RegisterPage() {
           </div>
 
           <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-[0.18em] text-white/48">Confirm password</label>
+            <label htmlFor="register-confirm-password" className="text-xs font-semibold uppercase tracking-[0.18em] text-white/48">Confirm password</label>
             <div className="relative">
               <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-white/34" size={18} />
               <input
+                id="register-confirm-password"
                 type="password"
                 required
                 value={confirmPassword}

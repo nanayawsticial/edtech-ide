@@ -198,12 +198,13 @@ export default function ResetPasswordPage() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-[0.18em] text-[color:var(--ui-color-text-soft)]">
+              <label htmlFor="reset-password-new-password" className="text-xs font-semibold uppercase tracking-[0.18em] text-[color:var(--ui-color-text-soft)]">
                 New password
               </label>
               <div className="relative">
                 <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-[color:var(--ui-color-text-soft)]" size={18} />
                 <input
+                id="reset-password-new-password"
                   type="password"
                   required
                   value={password}
@@ -216,12 +217,13 @@ export default function ResetPasswordPage() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-[0.18em] text-[color:var(--ui-color-text-soft)]">
+              <label htmlFor="reset-password-confirm-password" className="text-xs font-semibold uppercase tracking-[0.18em] text-[color:var(--ui-color-text-soft)]">
                 Confirm password
               </label>
               <div className="relative">
                 <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-[color:var(--ui-color-text-soft)]" size={18} />
                 <input
+                id="reset-password-confirm-password"
                   type="password"
                   required
                   value={confirmPassword}

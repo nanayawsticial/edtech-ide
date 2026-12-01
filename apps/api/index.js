@@ -16,17 +16,26 @@ const app = express();
 const PORT = process.env.PORT || 4000;
 const HOST = process.env.HOST || '0.0.0.0';
 
+// Behind Render's proxy every request comes from the proxy: trust it, so limits count real addresses.
+if (process.env.NODE_ENV === 'production' || process.env.TRUST_PROXY === 'true') {
+  app.set('trust proxy', 1);
+}
+
 app.use(attachRequestContext);
 app.use(cors(buildCorsOptions()));
 app.use(express.json());
 
+const authMiddleware = require('./middleware/authMiddleware');
+const { authLimiter, compileLimiter } = require('./lib/rateLimits');
 const projectsRouter = require('./routes/projects');
 const compileRouter = require('./routes/compile');
 const authRouter = require('./routes/auth');
 const librariesRouter = require('./routes/libraries');
 
 app.use('/api/projects', projectsRouter);
-app.use('/api/compile', compileRouter);
+// Compiling needs a signed-in learner (the web app sends its token), and is limited per learner.
+app.use('/api/compile', authMiddleware, compileLimiter, compileRouter);
+app.use(['/api/auth/login', '/api/auth/register', '/api/auth/supabase/google', '/api/auth/dev-login'], authLimiter);
 app.use('/api/auth', authRouter);
 app.use('/api/libraries', librariesRouter);
 

@@ -168,6 +168,19 @@ export default function DashboardPage() {
   const [isImporting, setIsImporting] = useState(false);
   const [fileNotice, setFileNotice] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
 
+  // Escape closes the projects window, unless a name is being edited or the delete question is open
+  // (those take Escape themselves).
+  useEffect(() => {
+    if (!isProjectModalOpen) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !editingProjectId && !projectToDelete) {
+        setIsProjectModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [editingProjectId, isProjectModalOpen, projectToDelete]);
+
   const apiHealthUrl = `${API_BASE_URL}/api/health`;
 
   useEffect(() => {
@@ -506,6 +519,9 @@ export default function DashboardPage() {
             onClick={() => setIsProjectModalOpen(false)}
           >
             <motion.div
+              role='dialog'
+              aria-modal='true'
+              aria-label='Your Workspaces'
               className='ui-foundation-panel relative flex w-full max-w-3xl flex-col overflow-hidden rounded-[32px]'
               style={{ maxHeight: '85vh' }}
               initial={{ opacity: 0, y: 24, scale: 0.97 }}
@@ -614,7 +630,16 @@ export default function DashboardPage() {
                                 className='w-full border-b-2 border-[color:var(--ui-color-primary)] bg-transparent pb-1 text-lg font-semibold tracking-[-0.03em] text-[color:var(--ui-color-text)] outline-none'
                               />
                             ) : (
-                              <h3 className='truncate text-lg font-semibold tracking-[-0.03em] text-[color:var(--ui-color-text)]'>{project.name}</h3>
+                              <h3 className='truncate text-lg font-semibold tracking-[-0.03em] text-[color:var(--ui-color-text)]'>
+                                <button
+                                  type='button'
+                                  onClick={() => { setIsProjectModalOpen(false); handleOpenProject(project); }}
+                                  className='max-w-full truncate text-left hover:text-[color:var(--ui-color-primary)] hover:underline focus-visible:underline focus-visible:outline-none'
+                                  title={`Open ${project.name}`}
+                                >
+                                  {project.name}
+                                </button>
+                              </h3>
                             )}
                             <div className='flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[color:var(--ui-color-text-soft)]'>
                               <span className={`inline-flex items-center rounded-full border px-2.5 py-1 ${projectMode.accentClass}`}>
