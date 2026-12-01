@@ -14,6 +14,9 @@ import {
   type EditorWordWrapMode,
 } from "@/contexts/StudioPreferencesContext";
 import type { ThemeMode } from "@/contexts/ThemeContext";
+import { isDesktopApp } from "@/lib/desktop/runtime";
+import { useAppVersion } from "@/lib/desktop/useAppVersion";
+import ToolsFolderSetting from "./ToolsFolderSetting";
 
 interface PreferencesDialogProps {
   open: boolean;
@@ -252,6 +255,10 @@ export default function PreferencesDialog({
   onResetApp,
 }: PreferencesDialogProps) {
   const [confirmResetOpen, setConfirmResetOpen] = React.useState(false);
+  const appVersion = useAppVersion();
+  // Read after mounting: the page is first rendered where there is no desktop app to ask.
+  const [isDesktop, setIsDesktop] = React.useState(false);
+  React.useEffect(() => setIsDesktop(isDesktopApp()), []);
 
   React.useEffect(() => {
     if (!open) {
@@ -304,6 +311,11 @@ export default function PreferencesDialog({
                   <p className="mt-2 max-w-sm text-sm leading-6 text-[var(--ui-color-text-muted)]">
                     Tune how the IDE behaves without leaving the workspace. Changes apply immediately.
                   </p>
+                  {appVersion ? (
+                    <p className="mt-2 text-xs font-semibold text-[var(--ui-color-text-soft)]" data-app-version={appVersion}>
+                      Sticial Studio {appVersion}{isDesktop ? " · desktop app" : ""}
+                    </p>
+                  ) : null}
                 </div>
                 <Button variant="ghost" onClick={onClose} className="min-h-10 rounded-[16px] px-3 text-sm">
                   Close
@@ -392,6 +404,8 @@ export default function PreferencesDialog({
                     onToggle={onShowAdvancedBlocksChange}
                   />
                 </section>
+
+                {isDesktop ? <ToolsFolderSetting /> : null}
 
                 <section className="ui-foundation-panel-quiet rounded-[26px] px-4 py-4">
                   <div className="flex items-start gap-3">

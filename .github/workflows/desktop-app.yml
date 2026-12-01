@@ -203,6 +203,78 @@ jobs:
           $manifest | ConvertTo-Json -Depth 5 | Set-Content release/latest.json -Encoding utf8
           Get-ChildItem release | ForEach-Object { "{0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
 
+      # The ESP32 C++ tools the desktop app downloads the first time an ESP32 sketch is compiled:
+      # only what a plain ESP32 needs (the Xtensa compiler, the ESP32 libraries, esptool), about
+      # 1.6 GB unpacked instead of the full core's 6 GB, as one file. Published once per ESP32 core
+      # version as its own pre-release (so it never becomes the "latest" release the updater reads);
+      # later releases skip this. The version must match ESP32_TOOLS_VERSION in src-tauri/src/main.rs.
+      - name: Publish the ESP32 tools pack (once per ESP32 core version)
+        if: env.IS_RELEASE == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ESP32_CORE_VERSION: "3.3.12"
+        run: |
+          $tag = "esp32-tools-$env:ESP32_CORE_VERSION"
+          $name = "$tag.tar.gz"
+          $assets = gh release view $tag --json assets --jq '.assets[].name' 2>$null
+          $releaseExists = $LASTEXITCODE -eq 0
+          if ($releaseExists -and (@($assets) -contains $name)) { "The pack $name is already published."; exit 0 }
+
+          $cli = (Resolve-Path "apps/desktop/src-tauri/bin/arduino-cli.exe").Path
+          $root = "$env:RUNNER_TEMP\esp32-pack"
+          $env:ARDUINO_DIRECTORIES_DATA = "$root\full"
+          $env:ARDUINO_DIRECTORIES_DOWNLOADS = "$root\downloads"
+          $env:ARDUINO_DIRECTORIES_USER = "$root\user"
+          $env:ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS = "https://espressif.github.io/arduino-esp32/package_esp32_index.json"
+          & $cli core update-index
+          if ($LASTEXITCODE -ne 0) { throw "core update-index failed" }
+          & $cli core install "esp32:esp32@$env:ESP32_CORE_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "ESP32 core install failed" }
+
+          # Keep only what a plain ESP32 build uses.
+          $pack = "$root\pack"
+          $keep = @(
+            "packages\esp32\hardware\esp32",
+            "packages\esp32\tools\esp-x32",
+            "packages\esp32\tools\esp32-libs",
+            "packages\esp32\tools\esptool_py",
+            "packages\esp32\tools\mklittlefs",
+            "packages\esp32\tools\mkspiffs",
+            "packages\builtin"
+          )
+          foreach ($part in $keep) {
+            robocopy (Join-Path "$root\full" $part) (Join-Path $pack $part) /E /NFL /NDL /NJH /NJS /NP | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "copying $part failed" }
+          }
+          foreach ($index in "package_index.json", "package_index.json.sig", "package_esp32_index.json") {
+            $source = Join-Path "$root\full" $index
+            if (Test-Path $source) { Copy-Item $source $pack }
+          }
+
+          # Prove the slim pack compiles a sketch on its own, as the app will use it.
+          $env:ARDUINO_DIRECTORIES_DATA = $pack
+          $env:ARDUINO_DIRECTORIES_DOWNLOADS = "$root\pack-downloads"
+          $sketch = "$root\EspBlink"
+          New-Item -ItemType Directory -Force $sketch | Out-Null
+          Set-Content "$sketch\EspBlink.ino" "void setup() { pinMode(2, OUTPUT); }`nvoid loop() { digitalWrite(2, !digitalRead(2)); delay(500); }"
+          & $cli compile --fqbn esp32:esp32:esp32 --build-path "$root\build" $sketch
+          if ($LASTEXITCODE -ne 0) { throw "test compile with the slim ESP32 pack failed" }
+          if (-not (Test-Path "$root\build\EspBlink.ino.merged.bin")) { throw "the test compile made no merged.bin" }
+
+          tar.exe -czf "$root\$name" -C $pack .
+          if ($LASTEXITCODE -ne 0) { throw "packing failed" }
+          "Pack size: {0:N0} MB" -f ((Get-Item "$root\$name").Length / 1MB)
+
+          if ($releaseExists) {
+            gh release upload $tag "$root\$name" --clobber
+          } else {
+            gh release create $tag "$root\$name" --prerelease --latest=false `
+              --title "ESP32 tools $env:ESP32_CORE_VERSION (for Sticial Studio)" `
+              --notes "The ESP32 C++ tools Sticial Studio downloads the first time an ESP32 sketch is compiled. You do not need to download this yourself."
+          }
+          if ($LASTEXITCODE -ne 0) { throw "publishing the pack failed" }
+
       - name: Publish the GitHub Release
         if: env.IS_RELEASE == 'true'
         uses: softprops/action-gh-release@v2

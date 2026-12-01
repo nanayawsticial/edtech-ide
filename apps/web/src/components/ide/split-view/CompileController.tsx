@@ -10,10 +10,13 @@ import { micropythonBoardMatches, type UsbBoardDescription } from '@/lib/serial/
 import type { useWebSerial } from '@/hooks/useWebSerial';
 import { MICROPYTHON_BAUD_RATE } from '@/hooks/web-serial/useMicroPythonInstall';
 import { micropythonFirmwareFor } from '@/lib/serial/micropythonFirmware';
+import { desktopListen } from '@/lib/desktop/runtime';
 
 /** Said before an ESP32 (C++) compile: the very first one installs the ESP32 tools. */
 const ESP32_FIRST_COMPILE_NOTE =
-  'The first ESP32 compile on a computer installs the ESP32 tools (a download of several hundred MB) and can take 10 minutes or more. Later compiles take about a minute.';
+  'The first ESP32 compile on a computer downloads the ESP32 tools (about 550 MB, 1.6 GB unpacked) into the ESP32 tools folder chosen in Preferences. Later compiles take about a minute and need no internet.';
+
+type Esp32ToolsProgress = { phase: 'download' | 'unpack'; done: number; total: number };
 
 interface CompileResponse {
   success?: boolean;
@@ -421,6 +424,36 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
   useEffect(() => eventBus.on('compile:upload-request', () => { void handleUploadToBoard(); }), [eventBus, handleUploadToBoard]);
   useEffect(() => eventBus.on('device:connect-toggle-request', () => { void handleConnectDevice(); }), [eventBus, handleConnectDevice]);
   useEffect(() => eventBus.on('device:install-micropython-request', () => { void handleInstallMicroPython(); }), [eventBus, handleInstallMicroPython]);
+
+  // Desktop app: progress of the ESP32 tools download on the first ESP32 compile (every 10%).
+  // Depends only on addMessage (stable): webSerial itself changes with every terminal message.
+  const addSerialMessage = webSerial.addMessage;
+  useEffect(() => {
+    let lastStep = -1;
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    void desktopListen<Esp32ToolsProgress>('esp32-tools-progress', (progress) => {
+      if (progress.phase === 'unpack') {
+        addSerialMessage('system', 'Downloaded the ESP32 tools. Unpacking them (a minute or two)...');
+        lastStep = -1;
+        return;
+      }
+      if (progress.total > 0) {
+        const step = Math.floor((progress.done / progress.total) * 10) * 10;
+        if (step > lastStep) {
+          lastStep = step;
+          addSerialMessage('system', `Downloading the ESP32 tools: ${step}% (${Math.round(progress.done / 1e6)} of ${Math.round(progress.total / 1e6)} MB)`);
+        }
+      }
+    }).then((stop) => {
+      if (cancelled) stop();
+      else unlisten = stop;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [addSerialMessage]);
   useEffect(() => eventBus.on('simulation:toggle-request', () => { void handleUploadAndSimulate(); }), [eventBus, handleUploadAndSimulate]);
 
   return useMemo(

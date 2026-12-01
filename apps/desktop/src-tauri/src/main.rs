@@ -98,21 +98,23 @@ fn arduino_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 const ESP32_PACKAGE_INDEX: &str = "https://espressif.github.io/arduino-esp32/package_esp32_index.json";
 
 fn run_cli(app: &AppHandle, args: &[String]) -> Result<CliOutput, String> {
-    run_cli_with_downloads(app, args, None)
+    run_cli_in(app, args, None)
 }
 
-/// `downloads` replaces the installer's bundled download cache, which only holds the AVR core and
-/// sits in a folder the app cannot write to: the ESP32 core is downloaded into the app's own data.
-fn run_cli_with_downloads(app: &AppHandle, args: &[String], downloads: Option<&Path>) -> Result<CliOutput, String> {
+/// `esp32_data` runs arduino-cli on the ESP32 tools pack's folder (see ensure_esp32_tools_blocking)
+/// instead of the app's own Arduino folder, with downloads (small helper tools, if any are missing)
+/// going next to it rather than into the installer's read-only cache.
+fn run_cli_in(app: &AppHandle, args: &[String], esp32_data: Option<&Path>) -> Result<CliOutput, String> {
     let mut command = Command::new(cli_path(app)?);
     command.args(args);
-    command.env("ARDUINO_DIRECTORIES_DATA", arduino_data_dir(app)?);
     command.env("ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS", ESP32_PACKAGE_INDEX);
-    match downloads {
+    match esp32_data {
         Some(folder) => {
-            command.env("ARDUINO_DIRECTORIES_DOWNLOADS", folder);
+            command.env("ARDUINO_DIRECTORIES_DATA", folder);
+            command.env("ARDUINO_DIRECTORIES_DOWNLOADS", folder.join("downloads"));
         }
         None => {
+            command.env("ARDUINO_DIRECTORIES_DATA", arduino_data_dir(app)?);
             if let Some(staging) = arduino_staging_dir(app) {
                 command.env("ARDUINO_DIRECTORIES_DOWNLOADS", staging);
             }
@@ -164,56 +166,270 @@ fn seed_package_index(app: &AppHandle, staging: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The ESP32 core is not in the installer (it is hundreds of MB): downloaded the first time an
-/// ESP32 sketch is compiled, into the app's own data folder.
-fn ensure_esp32_core_blocking(app: &AppHandle, core: &str) -> Result<String, String> {
-    let downloads = arduino_data_dir(app)?.join("downloads");
-    fs::create_dir_all(&downloads).map_err(|error| error.to_string())?;
-    let index = run_cli_with_downloads(app, &to_args(&["core", "update-index"]), Some(&downloads))?;
-    if index.code != 0 {
-        return Err(format!(
-            "Could not reach the ESP32 tools online. Check the internet connection and try again. {}",
-            index.stderr.trim()
-        ));
-    }
-    // An install left running by an earlier app window (closed or restarted during the long first
-    // download) keeps going on its own and holds the files it is writing: arduino-cli then calls them
-    // "corrupted" and cannot replace them. Wait for it instead of failing: once it finishes, the core
-    // is installed and this one has nothing left to do. Up to about 15 minutes.
-    let mut last_error = String::new();
-    for attempt in 0..30 {
-        if attempt > 0 {
-            std::thread::sleep(Duration::from_secs(30));
-            if core_installed(app, core)? {
-                return Ok("Installed the ESP32 tools on this computer (first ESP32 compile only).".into());
-            }
-        }
-        let installed = run_cli_with_downloads(app, &to_args(&["core", "install", core]), Some(&downloads))?;
-        if installed.code == 0 {
-            return Ok("Installed the ESP32 tools on this computer (first ESP32 compile only).".into());
-        }
-        last_error = installed.stderr.trim().to_string();
-        if !install_blocked_by_another(&last_error) {
-            break;
-        }
-    }
-    if install_blocked_by_another(&last_error) {
-        return Err(
-            "Another download of the ESP32 tools is still running, probably from before Sticial Studio was closed or restarted. \
-             Leave the app open and click Verify again in a few minutes; restarting the computer also stops it."
-                .into(),
-        );
-    }
-    Err(format!("Could not install the ESP32 tools ({core}). {last_error}"))
+/// The ESP32 C++ tools pack: only what a plain ESP32 build needs (the Xtensa compiler, the ESP32
+/// libraries, esptool), about 1.6 GB unpacked instead of the full core's 6 GB, as one download
+/// (about 550 MB). Built and published once per core version by .github/workflows/desktop-app.yml
+/// (keep the version in step with ESP32_CORE_VERSION there).
+const ESP32_TOOLS_VERSION: &str = "3.3.12";
+/// Download plus unpacked tools, with some room to spare.
+const ESP32_TOOLS_SPACE_NEEDED: u64 = 2_600_000_000;
+
+fn esp32_tools_url() -> String {
+    format!(
+        "https://github.com/nanayawsticial/edtech-ide/releases/download/esp32-tools-{v}/esp32-tools-{v}.tar.gz",
+        v = ESP32_TOOLS_VERSION
+    )
 }
 
-/// arduino-cli's messages when another arduino-cli has the download or the tools folder open.
-fn install_blocked_by_another(stderr: &str) -> bool {
-    let text = stderr.to_lowercase();
-    text.contains("being used by another process")
-        || text.contains("corrupted archive")
-        || text.contains("access is denied")
-        || text.contains("locked")
+/// Where the ESP32 tools pack is unpacked: `esp32-<version>` in the tools folder the learner chose.
+fn esp32_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(tools_dir(app)?.join(format!("esp32-{ESP32_TOOLS_VERSION}")))
+}
+
+fn esp32_tools_installed(app: &AppHandle) -> Result<bool, String> {
+    Ok(esp32_data_dir(app)?.join(".installed").exists())
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolsProgress {
+    /// "download" or "unpack".
+    phase: String,
+    done: u64,
+    total: u64,
+}
+
+/// Runs a Windows tool (curl.exe, tar.exe: both built into Windows 10 and 11) without a console window.
+fn quiet_command(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+/// The pack's size, from the server (0 if it does not say): shown as download progress.
+fn esp32_tools_size() -> u64 {
+    let output = quiet_command("curl.exe")
+        .args(["--silent", "--head", "--location", "--fail", &esp32_tools_url()])
+        .output();
+    let Ok(output) = output else { return 0 };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            if name.trim().eq_ignore_ascii_case("content-length") {
+                value.trim().parse::<u64>().ok()
+            } else {
+                None
+            }
+        })
+        .last()
+        .unwrap_or(0)
+}
+
+/// Downloads the ESP32 tools pack and unpacks it into the tools folder, the first time an ESP32
+/// sketch is compiled. One file instead of arduino-cli's many, and only the plain-ESP32 parts.
+/// Progress goes to the web side as "esp32-tools-progress" events.
+fn ensure_esp32_tools_blocking(app: &AppHandle) -> Result<String, String> {
+    if esp32_tools_installed(app)? {
+        return Ok(String::new());
+    }
+
+    let tools = tools_dir(app)?;
+    fs::create_dir_all(&tools).map_err(|error| format!("Could not use the tools folder {}: {error}", tools.display()))?;
+    if let Ok(free) = fs2::available_space(&tools) {
+        if free < ESP32_TOOLS_SPACE_NEEDED {
+            return Err(format!(
+                "The ESP32 tools need about 2.6 GB of free space, but {} has only {:.1} GB free. \
+                 Choose a folder on a drive with more space in Preferences (ESP32 tools folder), or free up space.",
+                tools.display(),
+                free as f64 / 1e9
+            ));
+        }
+    }
+
+    // Download (curl.exe, with retries), reporting progress from the file's size.
+    let download = tools.join(format!("esp32-tools-{ESP32_TOOLS_VERSION}.tar.gz.part"));
+    let _ = fs::remove_file(&download);
+    let total = esp32_tools_size();
+    let mut child = quiet_command("curl.exe")
+        .args(["--location", "--fail", "--silent", "--show-error", "--retry", "3", "--output"])
+        .arg(&download)
+        .arg(esp32_tools_url())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not start the download: {error}"))?;
+    loop {
+        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+            if !status.success() {
+                let mut message = String::new();
+                if let Some(mut stderr) = child.stderr.take() {
+                    let _ = stderr.read_to_string(&mut message);
+                }
+                let _ = fs::remove_file(&download);
+                return Err(format!(
+                    "Could not download the ESP32 tools. Check the internet connection and try again. {}",
+                    message.trim()
+                ));
+            }
+            break;
+        }
+        let done = fs::metadata(&download).map(|meta| meta.len()).unwrap_or(0);
+        let _ = app.emit("esp32-tools-progress", ToolsProgress { phase: "download".into(), done, total });
+        std::thread::sleep(Duration::from_millis(1000));
+    }
+
+    // Unpack into a fresh folder, then move it into place: a half-unpacked pack is never used.
+    let _ = app.emit("esp32-tools-progress", ToolsProgress { phase: "unpack".into(), done: 0, total: 0 });
+    let target = esp32_data_dir(app)?;
+    let partial = tools.join(format!("esp32-{ESP32_TOOLS_VERSION}.partial"));
+    let _ = fs::remove_dir_all(&partial);
+    fs::create_dir_all(&partial).map_err(|error| error.to_string())?;
+    let unpacked = quiet_command("tar.exe")
+        .arg("-xzf")
+        .arg(&download)
+        .arg("-C")
+        .arg(&partial)
+        .output()
+        .map_err(|error| format!("Could not unpack the ESP32 tools: {error}"))?;
+    if !unpacked.status.success() {
+        let _ = fs::remove_dir_all(&partial);
+        let _ = fs::remove_file(&download);
+        return Err(format!(
+            "Could not unpack the ESP32 tools (the download may be incomplete: try again). {}",
+            String::from_utf8_lossy(&unpacked.stderr).trim()
+        ));
+    }
+    let _ = fs::remove_dir_all(&target);
+    fs::rename(&partial, &target).map_err(|error| format!("Could not move the ESP32 tools into place: {error}"))?;
+    fs::write(target.join(".installed"), ESP32_TOOLS_VERSION).map_err(|error| error.to_string())?;
+    let _ = fs::remove_file(&download);
+    Ok(format!(
+        "Installed the ESP32 tools in {} (first ESP32 compile only).",
+        target.display()
+    ))
+}
+
+// --- Tools folder (chosen in Preferences) ------------------------------------------------------
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppSettings {
+    tools_dir: Option<String>,
+}
+
+fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir.join("settings.json"))
+}
+
+fn read_settings(app: &AppHandle) -> AppSettings {
+    settings_file(app)
+        .ok()
+        .and_then(|file| fs::read_to_string(file).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn default_tools_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("tools"))
+}
+
+/// Where large board tools (the ESP32 tools pack) go: chosen in Preferences, so they can live on a
+/// drive with space (G:\ rather than a full C:\).
+fn tools_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    match read_settings(app).tools_dir {
+        Some(folder) if !folder.trim().is_empty() => Ok(PathBuf::from(folder)),
+        _ => default_tools_dir(app),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolsFolderInfo {
+    path: String,
+    default_path: String,
+    free_bytes: Option<u64>,
+    esp32_installed: bool,
+    space_needed: u64,
+}
+
+fn tools_folder_info(app: &AppHandle) -> Result<ToolsFolderInfo, String> {
+    let path = tools_dir(app)?;
+    // The folder may not exist yet: measure the nearest folder that does.
+    let mut probe = path.clone();
+    while !probe.exists() {
+        match probe.parent() {
+            Some(parent) => probe = parent.to_path_buf(),
+            None => break,
+        }
+    }
+    Ok(ToolsFolderInfo {
+        path: path.to_string_lossy().into_owned(),
+        default_path: default_tools_dir(app)?.to_string_lossy().into_owned(),
+        free_bytes: fs2::available_space(&probe).ok(),
+        esp32_installed: esp32_tools_installed(app)?,
+        space_needed: ESP32_TOOLS_SPACE_NEEDED,
+    })
+}
+
+#[tauri::command]
+fn tools_folder_get(app: AppHandle) -> Result<ToolsFolderInfo, String> {
+    tools_folder_info(&app)
+}
+
+/// Sets the tools folder (an empty path goes back to the default). Tools already installed in the
+/// old folder stay there; the next ESP32 compile installs them in the new one.
+#[tauri::command]
+fn tools_folder_set(app: AppHandle, path: String) -> Result<ToolsFolderInfo, String> {
+    let trimmed = path.trim().to_string();
+    if !trimmed.is_empty() {
+        let folder = PathBuf::from(&trimmed);
+        if !folder.is_absolute() {
+            return Err("Give a full folder path, for example G:\\SticialStudio\\tools.".into());
+        }
+        fs::create_dir_all(&folder).map_err(|error| format!("Could not create {trimmed}: {error}"))?;
+        let probe = folder.join(".sticial-write-test");
+        fs::write(&probe, b"ok").map_err(|error| format!("Sticial Studio cannot write to {trimmed}: {error}"))?;
+        let _ = fs::remove_file(&probe);
+    }
+    let settings = AppSettings { tools_dir: if trimmed.is_empty() { None } else { Some(trimmed) } };
+    let text = serde_json::to_string_pretty(&settings).map_err(|error| error.to_string())?;
+    fs::write(settings_file(&app)?, text).map_err(|error| error.to_string())?;
+    tools_folder_info(&app)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DriveSpace {
+    path: String,
+    free_bytes: u64,
+}
+
+/// The computer's drives and their free space, so Preferences can suggest one with room.
+#[tauri::command]
+fn drives_list() -> Vec<DriveSpace> {
+    (b'C'..=b'Z')
+        .filter_map(|letter| {
+            let root = format!("{}:\\", letter as char);
+            let free = fs2::available_space(Path::new(&root)).ok()?;
+            Some(DriveSpace { path: root, free_bytes: free })
+        })
+        .collect()
+}
+
+/// This app's version (shown in the status bar and Preferences).
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
 }
 
 /// One tools install at a time (two Verify clicks would otherwise start two installs).
@@ -221,11 +437,11 @@ static CORE_INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
 fn ensure_core_blocking(app: &AppHandle, core: &str) -> Result<String, String> {
     let _installing = CORE_INSTALL_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if core == "esp32:esp32" {
+        return ensure_esp32_tools_blocking(app);
+    }
     if core_installed(app, core)? {
         return Ok(String::new());
-    }
-    if core == "esp32:esp32" {
-        return ensure_esp32_core_blocking(app, core);
     }
 
     let staging = arduino_staging_dir(app);
@@ -378,7 +594,8 @@ fn compile_blocking(
             args.push(libraries.to_string_lossy().into_owned());
         }
         args.push(sketch_dir.to_string_lossy().into_owned());
-        let output = run_cli(app, &args)?;
+        let esp32_data = if is_esp32 { Some(esp32_data_dir(app)?) } else { None };
+        let output = run_cli_in(app, &args, esp32_data.as_deref())?;
         let hex = if output.code == 0 && !is_esp32 {
             fs::read_to_string(build_dir.join(format!("{name}.ino.hex"))).ok()
         } else {
@@ -745,7 +962,11 @@ fn main() {
             serial_close,
             serial_close_all,
             update_check,
-            update_install
+            update_install,
+            tools_folder_get,
+            tools_folder_set,
+            drives_list,
+            app_version
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sticial Studio");
