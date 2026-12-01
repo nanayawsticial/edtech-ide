@@ -94,12 +94,29 @@ fn arduino_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Where Espressif publishes its ESP32 Arduino core (arduino-cli's "additional URL").
+const ESP32_PACKAGE_INDEX: &str = "https://espressif.github.io/arduino-esp32/package_esp32_index.json";
+
 fn run_cli(app: &AppHandle, args: &[String]) -> Result<CliOutput, String> {
+    run_cli_with_downloads(app, args, None)
+}
+
+/// `downloads` replaces the installer's bundled download cache, which only holds the AVR core and
+/// sits in a folder the app cannot write to: the ESP32 core is downloaded into the app's own data.
+fn run_cli_with_downloads(app: &AppHandle, args: &[String], downloads: Option<&Path>) -> Result<CliOutput, String> {
     let mut command = Command::new(cli_path(app)?);
     command.args(args);
     command.env("ARDUINO_DIRECTORIES_DATA", arduino_data_dir(app)?);
-    if let Some(staging) = arduino_staging_dir(app) {
-        command.env("ARDUINO_DIRECTORIES_DOWNLOADS", staging);
+    command.env("ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS", ESP32_PACKAGE_INDEX);
+    match downloads {
+        Some(folder) => {
+            command.env("ARDUINO_DIRECTORIES_DOWNLOADS", folder);
+        }
+        None => {
+            if let Some(staging) = arduino_staging_dir(app) {
+                command.env("ARDUINO_DIRECTORIES_DOWNLOADS", staging);
+            }
+        }
     }
     #[cfg(windows)]
     {
@@ -147,9 +164,31 @@ fn seed_package_index(app: &AppHandle, staging: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The ESP32 core is not in the installer (it is hundreds of MB): downloaded the first time an
+/// ESP32 sketch is compiled, into the app's own data folder.
+fn ensure_esp32_core_blocking(app: &AppHandle, core: &str) -> Result<String, String> {
+    let downloads = arduino_data_dir(app)?.join("downloads");
+    fs::create_dir_all(&downloads).map_err(|error| error.to_string())?;
+    let index = run_cli_with_downloads(app, &to_args(&["core", "update-index"]), Some(&downloads))?;
+    if index.code != 0 {
+        return Err(format!(
+            "Could not reach the ESP32 tools online. Check the internet connection and try again. {}",
+            index.stderr.trim()
+        ));
+    }
+    let installed = run_cli_with_downloads(app, &to_args(&["core", "install", core]), Some(&downloads))?;
+    if installed.code != 0 {
+        return Err(format!("Could not install the ESP32 tools ({core}). {}", installed.stderr.trim()));
+    }
+    Ok("Installed the ESP32 tools on this computer (first ESP32 compile only).".into())
+}
+
 fn ensure_core_blocking(app: &AppHandle, core: &str) -> Result<String, String> {
     if core_installed(app, core)? {
         return Ok(String::new());
+    }
+    if core == "esp32:esp32" {
+        return ensure_esp32_core_blocking(app, core);
     }
 
     let staging = arduino_staging_dir(app);
@@ -185,7 +224,7 @@ fn ensure_core_blocking(app: &AppHandle, core: &str) -> Result<String, String> {
 
 #[tauri::command]
 async fn ensure_arduino_core(app: AppHandle, core: String) -> Result<String, String> {
-    if core != "arduino:avr" {
+    if core != "arduino:avr" && core != "esp32:esp32" {
         return Err(format!("Unsupported Arduino core: {core}"));
     }
     tauri::async_runtime::spawn_blocking(move || ensure_core_blocking(&app, &core))
@@ -206,7 +245,25 @@ struct CompileOutcome {
     stdout: String,
     stderr: String,
     hex: Option<String>,
+    /// ESP32: the whole flash image (bootloader, partitions, program) for address 0, as hex.
+    bin_hex: Option<String>,
     sketch_file: String,
+}
+
+/// An ESP32 build's merged flash image with the erased (0xFF) padding at the end cut off, as hex:
+/// arduino-cli pads it to the full 4 MB, but only the first few hundred KB hold anything.
+fn read_esp_flash_image_hex(path: &Path) -> Option<String> {
+    let image = fs::read(path).ok()?;
+    let mut end = image.len();
+    while end > 0 && image[end - 1] == 0xff {
+        end -= 1;
+    }
+    end = ((end + 3) / 4 * 4).min(image.len());
+    let mut hex = String::with_capacity(end * 2);
+    for byte in &image[..end] {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    Some(hex)
 }
 
 /// A relative path inside the sketch folder, or None for absolute paths and `..`.
@@ -239,7 +296,8 @@ fn compile_blocking(
     primary: &str,
     files: &[SketchFile],
 ) -> Result<CompileOutcome, String> {
-    if !fqbn.starts_with("arduino:avr:") {
+    let is_esp32 = fqbn.starts_with("esp32:esp32:");
+    if !fqbn.starts_with("arduino:avr:") && !is_esp32 {
         return Err(format!("Unsupported board: {fqbn}"));
     }
 
@@ -284,16 +342,22 @@ fn compile_blocking(
         }
         args.push(sketch_dir.to_string_lossy().into_owned());
         let output = run_cli(app, &args)?;
-        let hex = if output.code == 0 {
+        let hex = if output.code == 0 && !is_esp32 {
             fs::read_to_string(build_dir.join(format!("{name}.ino.hex"))).ok()
         } else {
             None
         };
+        let bin_hex = if output.code == 0 && is_esp32 {
+            read_esp_flash_image_hex(&build_dir.join(format!("{name}.ino.merged.bin")))
+        } else {
+            None
+        };
         Ok(CompileOutcome {
-            success: output.code == 0 && hex.is_some(),
+            success: output.code == 0 && (hex.is_some() || bin_hex.is_some()),
             stdout: output.stdout,
             stderr: output.stderr,
             hex,
+            bin_hex,
             sketch_file: sketch_file.to_string_lossy().into_owned(),
         })
     })();

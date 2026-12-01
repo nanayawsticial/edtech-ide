@@ -2,7 +2,7 @@ export type BoardFamily = 'arduino' | 'esp' | 'raspberry';
 export type BoardLanguage = 'cpp' | 'python';
 export type BoardGenerator = 'arduino' | 'micropython';
 export type CompileStrategy = 'arduino-cli' | 'micropython-flash' | 'unsupported';
-export type UploadTransport = 'arduino-stk500' | 'micropython-raw-repl' | 'unsupported';
+export type UploadTransport = 'arduino-stk500' | 'micropython-raw-repl' | 'esptool' | 'unsupported';
 export type BoardSupportLevel = 'full' | 'partial' | 'planned';
 
 export interface BoardConfigItem {
@@ -99,6 +99,23 @@ export const BOARD_CONFIG: Record<string, BoardConfigItem> = {
         supportsBrowserSimulation: false,
         supportLevel: 'partial',
         supportNote: 'Install MicroPython once from the Device panel, then Upload saves main.py on the board.',
+    },
+    // The same ESP32 DevKit, programmed in Arduino C++: compiled with Espressif's ESP32 core and
+    // written to the chip with esptool (no MicroPython needed; installing either replaces the other).
+    'ESP32 (C++)': {
+        family: 'esp',
+        language: 'cpp',
+        generator: 'arduino',
+        compileStrategy: 'arduino-cli',
+        uploadTransport: 'esptool',
+        chip: 'Xtensa dual-core SoC',
+        summary: 'WiFi + Bluetooth microcontroller, programmed in Arduino C++ like an Uno.',
+        runtimeLabel: 'Arduino C++',
+        image: '/boards/board_esp32.png',
+        fqbn: 'esp32:esp32:esp32',
+        supportsBrowserSimulation: false,
+        supportLevel: 'partial',
+        supportNote: 'The first compile installs the ESP32 tools (a large download, once). Circuit Lab cannot simulate the ESP32.',
     },
     'ESP8266': {
         family: 'esp',

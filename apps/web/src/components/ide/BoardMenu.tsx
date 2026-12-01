@@ -8,10 +8,13 @@ import type { BoardKey } from "@/contexts/BoardContext";
 import { cn } from "@/lib/ui/cn";
 
 const FAMILY_LABELS: Record<string, string> = {
-  arduino: "Arduino · C++",
-  esp: "ESP · MicroPython",
-  raspberry: "Raspberry Pi · MicroPython",
+  arduino: "Arduino",
+  esp: "ESP",
+  raspberry: "Raspberry Pi",
 };
+
+/** The language a board is programmed in, shown beside its name (the ESP32 has both). */
+const LANGUAGE_LABELS: Record<string, string> = { cpp: "C++", python: "MicroPython" };
 
 const GROUPS = Object.keys(FAMILY_LABELS).map((family) => ({
   family,
@@ -109,8 +112,11 @@ export default function BoardMenu({ boardName, onSelectBoard, buttonClassName, l
                         : "text-[var(--ui-color-text-muted)] hover:bg-white/[0.06] hover:text-[var(--ui-color-text)]",
                     )}
                   >
-                    {board}
-                    {selected ? <Check size={14} className="text-[var(--ui-color-primary)]" /> : null}
+                    <span className="min-w-0 flex-1 truncate">{board.replace(/ \(C\+\+\)$/, "")}</span>
+                    <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--ui-color-text-soft)]">
+                      {LANGUAGE_LABELS[BOARD_CONFIG[board].language]}
+                    </span>
+                    {selected ? <Check size={14} className="shrink-0 text-[var(--ui-color-primary)]" /> : null}
                   </button>
                 );
               })}

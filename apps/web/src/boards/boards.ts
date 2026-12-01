@@ -255,6 +255,7 @@ export const BOARD_REGISTRY: Record<string, BoardDefinition> = {
     'Arduino Mega': ArduinoMega,
     'Arduino Leonardo': ArduinoLeonardo,
     'ESP32': ESP32,
+    'ESP32 (C++)': ESP32,
     'ESP8266': ESP8266,
     'Raspberry Pi Pico': RaspberryPiPico,
     'Raspberry Pi Pico W': RaspberryPiPicoW,

@@ -18,6 +18,7 @@ const ARDUINO_FQBN_MAP: Record<string, string> = {
   'Arduino Nano': 'arduino:avr:nano',
   'Arduino Mega': 'arduino:avr:mega',
   'Arduino Leonardo': 'arduino:avr:leonardo',
+  'ESP32 (C++)': 'esp32:esp32:esp32',
 };
 
 // --- Responses -----------------------------------------------------------------------------
@@ -235,17 +236,32 @@ async function handleProjects(method: string, id: string | null, init?: RequestI
 
 // --- Compile (arduino-cli on this computer) --------------------------------------------------
 
-type CompileResult = { success: boolean; stdout: string; stderr: string; hex: string | null; sketchFile: string };
+type CompileResult = {
+  success: boolean;
+  stdout: string;
+  stderr: string;
+  hex: string | null;
+  /** ESP32: the flash image for address 0, as hex. */
+  binHex: string | null;
+  sketchFile: string;
+};
 
-let corePromise: Promise<string> | null = null;
+const corePromises = new Map<string, Promise<string>>();
 
-/** Install the Arduino AVR core the first time something is compiled (needs internet once). */
-function ensureArduinoCore() {
-  corePromise ??= desktopInvoke<string>('ensure_arduino_core', { core: 'arduino:avr' }).catch((error) => {
-    corePromise = null;
-    throw error;
-  });
-  return corePromise;
+/**
+ * Install a board's Arduino core the first time something is compiled for it: the AVR core from
+ * the installer's own cache, the ESP32 core online (a large download, once).
+ */
+function ensureArduinoCore(core: string) {
+  let promise = corePromises.get(core);
+  if (!promise) {
+    promise = desktopInvoke<string>('ensure_arduino_core', { core }).catch((error) => {
+      corePromises.delete(core);
+      throw error;
+    });
+    corePromises.set(core, promise);
+  }
+  return promise;
 }
 
 /** Same rules as apps/api/routes/compile.js: relative paths only, `src/` prefix dropped. */
@@ -285,7 +301,7 @@ async function handleCompile(init?: RequestInit): Promise<Response> {
   const extraFiles = files.filter((file) => file !== entry);
 
   try {
-    const coreLog = await ensureArduinoCore();
+    const coreLog = await ensureArduinoCore(fqbn.split(':').slice(0, 2).join(':'));
     const result = await desktopInvoke<CompileResult>('compile_sketch', { fqbn, primary, files: extraFiles });
 
     // Show the student's file name instead of the temporary sketch path in compiler messages.
@@ -302,6 +318,8 @@ async function handleCompile(init?: RequestInit): Promise<Response> {
       fqbn,
       log,
       hex: result.hex,
+      binHex: result.binHex,
+      binAddress: result.binHex ? 0 : undefined,
       degraded: false,
       capability: 'arduino-cli',
       compiledFiles: 1 + extraFiles.length,

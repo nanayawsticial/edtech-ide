@@ -18,7 +18,7 @@ export function useWebSerial() {
     addMessage,
     transport,
   });
-  const { isInstallingMicroPython, installMicroPython } = useMicroPythonInstall({
+  const { isInstallingMicroPython, installMicroPython, flashEspProgram } = useMicroPythonInstall({
     addMessage,
     transport,
   });
@@ -43,10 +43,12 @@ export function useWebSerial() {
     flashArduino,
     isInstallingMicroPython,
     installMicroPython,
+    flashEspProgram,
     restartEspBoard: transport.restartEspBoard,
     clearMessages,
     addMessage,
   }), [
+    flashEspProgram,
     installMicroPython,
     isInstallingMicroPython,
     transport.restartEspBoard,

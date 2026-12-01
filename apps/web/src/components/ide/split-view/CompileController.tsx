@@ -11,10 +11,17 @@ import type { useWebSerial } from '@/hooks/useWebSerial';
 import { MICROPYTHON_BAUD_RATE } from '@/hooks/web-serial/useMicroPythonInstall';
 import { micropythonFirmwareFor } from '@/lib/serial/micropythonFirmware';
 
+/** Said before an ESP32 (C++) compile: the very first one installs the ESP32 tools. */
+const ESP32_FIRST_COMPILE_NOTE =
+  'The first ESP32 compile on a computer installs the ESP32 tools (a download of several hundred MB) and can take 10 minutes or more. Later compiles take about a minute.';
+
 interface CompileResponse {
   success?: boolean;
   log?: string;
   hex?: string;
+  /** ESP32 (C++): the flash image to write at binAddress, as hex. */
+  binHex?: string;
+  binAddress?: number;
   error?: string;
   requestId?: string;
   compiledFiles?: number;
@@ -117,12 +124,13 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
    * board is restarted through its reset lines so it is not left held in reset or in install mode.
    */
   const connectBoard = useCallback(async () => {
-    const connection = await webSerial.connect(supportsDeviceFiles ? MICROPYTHON_BAUD_RATE : undefined);
+    // ESP boards talk at 115200 (MicroPython, and the usual Serial.begin in an ESP32 sketch).
+    const connection = await webSerial.connect(boardConfig?.family === 'esp' ? MICROPYTHON_BAUD_RATE : undefined);
     if (connection.connected && boardConfig?.family === 'esp') {
       await webSerial.restartEspBoard();
     }
     return connection;
-  }, [boardConfig?.family, supportsDeviceFiles, webSerial]);
+  }, [boardConfig?.family, webSerial]);
 
   const buildArduinoCompilePayload = useCallback(
     () => ({
@@ -150,6 +158,9 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     setIsCompiling(true);
     clearCompileFeedback();
     webSerial.addMessage('system', `Compiling ${arduinoCompileScopeLabel} for ${currentBoard}...`);
+    if (boardConfig?.uploadTransport === 'esptool') {
+      webSerial.addMessage('system', ESP32_FIRST_COMPILE_NOTE);
+    }
 
     try {
       const res = await apiFetch('/api/compile/arduino', {
@@ -178,7 +189,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     } finally {
       setIsCompiling(false);
     }
-  }, [arduinoCompileScopeLabel, buildArduinoCompilePayload, clearCompileFeedback, compileStrategy, currentBoard, openBlockTerminalTab, reportUnsupportedBoardAction, setCompileFeedback, supportsDeviceFiles, webSerial]);
+  }, [arduinoCompileScopeLabel, boardConfig?.uploadTransport, buildArduinoCompilePayload, clearCompileFeedback, compileStrategy, currentBoard, openBlockTerminalTab, reportUnsupportedBoardAction, setCompileFeedback, supportsDeviceFiles, webSerial]);
 
   const syncMicroPythonProjectToDevice = useCallback(async () => {
     if (micropythonProjectFiles.length === 0) {
@@ -272,6 +283,9 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     setIsCompiling(true);
     clearCompileFeedback();
     webSerial.addMessage('system', `Compiling ${arduinoCompileScopeLabel} for ${currentBoard} before upload...`);
+    if (boardConfig?.uploadTransport === 'esptool') {
+      webSerial.addMessage('system', ESP32_FIRST_COMPILE_NOTE);
+    }
 
     try {
       const res = await apiFetch('/api/compile/arduino', {
@@ -281,7 +295,16 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
       });
       const data = await safeJson<CompileResponse>(res);
 
-      if (res.ok && data?.success && data?.hex) {
+      if (res.ok && data?.success && boardConfig?.uploadTransport === 'esptool' && data?.binHex) {
+        clearCompileFeedback();
+        webSerial.addMessage('system', 'Compilation successful. Starting upload...');
+        const uploaded = await webSerial.flashEspProgram(data.binHex, data.binAddress ?? 0, currentBoard);
+        if (uploaded) {
+          // A fresh connection, as after installing MicroPython: the old one reads nothing back.
+          await webSerial.disconnect();
+          await connectBoard();
+        }
+      } else if (res.ok && data?.success && data?.hex) {
         clearCompileFeedback();
         webSerial.addMessage('system', 'Compilation successful. Starting upload...');
         await webSerial.flashArduino(data.hex, currentBoard);
