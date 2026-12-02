@@ -19,10 +19,9 @@ import { useSimulationStore } from '@/stores/simulationStore';
 import { CIRCUIT_FILE_NAME, deserializeCircuit } from '@/lib/circuit/circuitSerializer';
 import { mergeCircuitFileIntoProjectFiles } from '@/lib/projects/projectPersistence';
 import { downloadProjectFile } from '@/lib/projects/projectFileActions';
-import TopToolbar from '../TopToolbar';
-import CircuitLabTopBar from '../circuit-lab/TopBar';
+import StudioTopBar, { type StudioTopBarProps } from '../StudioTopBar';
+import { SimulationWarningBar } from '../circuit-lab/SimulationWarningBar';
 import CanvasWorkspace from '../circuit-lab/CanvasWorkspace';
-import CodingEnvironmentTopBar from '../coding-environment/TopBar';
 import BlocklyWorkspace from '../BlocklyWorkspace';
 import TerminalPanel from '../TerminalPanel';
 import BlockTerminalShell from '../BlockTerminalShell';
@@ -133,6 +132,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
   } = useStudioPreferences();
   const { projectName, setProjectName, projectId, refreshProjectFiles, saveProject, startNewSketch } = useProject();
   const hasUnsavedChanges = useEditorStore((state) => state.hasUnsavedChanges);
+  const clearCircuit = useCircuitStore((state) => state.clearCircuit);
   const editor = useEditorOrchestrator();
   const circuit = useCircuitOrchestrator();
   const compile = useCompileController();
@@ -587,6 +587,54 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
     </div>
   );
 
+  // The one top bar (StudioTopBar): what every workspace shares, then each adds its own pieces.
+  const sharedTopBarProps: StudioTopBarProps = {
+    boardName: editor.currentBoard,
+    onSelectBoard: handleSelectBoard,
+    isCompiling: compile.isCompiling,
+    onVerify: () => eventBus.emit('compile:verify-request', undefined),
+    onUpload: () => eventBus.emit('compile:upload-request', undefined),
+    isConnected: webSerial.isConnected,
+    connectedBoardName: webSerial.connectedBoard?.name,
+    onConnectDevice: () => eventBus.emit('device:connect-toggle-request', undefined),
+    codingMode: editor.codingMode,
+    onChangeCodingMode: (mode) => eventBus.emit('editor:coding-mode-request', { mode }),
+    isSaving: autoSaveManager.isSaving,
+    hasUnsavedChanges,
+    onSaveProject: () => eventBus.emit('project:save-request', { origin: 'manual' }),
+    onOpenProject: () => router.push('/dashboard'),
+    onNewSketch: handleRequestNewSketch,
+    onOpenPreferences: openPreferences,
+    onExportProject: handleExportProject,
+    projectName,
+    onRenameProject: handleProjectNameChange,
+    saveStatusText: autoSaveManager.visibleSaveStatusText,
+    saveStatusTone: autoSaveManager.visibleSaveStatusTone,
+  };
+  const supportsVirtualSimulation = compile.supportsSimulation && Boolean(circuit.simulationControls);
+  const virtualSimulation: StudioTopBarProps['simulation'] = {
+    isActive: circuit.isSimulationActive,
+    isBusy: Boolean(circuit.simulationStatus?.isCompiling),
+    disabled:
+      !supportsVirtualSimulation ||
+      Boolean(circuit.simulationStatus?.isCompiling) ||
+      (!circuit.isSimulationActive && !editor.hasRunnableSimulationCode),
+    onToggle: () => {
+      if (circuit.isSimulationActive) circuit.simulationControls?.stop();
+      else eventBus.emit('simulation:toggle-request', undefined);
+    },
+    canReset: Boolean(circuit.simulationControls),
+    onReset: () => circuit.simulationControls?.reset(),
+  };
+  const virtualSteps = (active: 'circuit' | 'code'): StudioTopBarProps['steps'] => ({
+    active,
+    componentCount: circuit.virtualComponentCount,
+    canRun: supportsVirtualSimulation && editor.hasRunnableSimulationCode && !circuit.isSimulationActive,
+    onOpenCircuit: () => layout.setStudioView('circuit'),
+    onOpenCode: () => layout.setStudioView('code'),
+    onRun: () => eventBus.emit('simulation:toggle-request', undefined),
+  });
+
   const virtualProjectRail = (
     <VirtualProjectRail
       activeView={layout.activeView === 'circuit' ? 'circuit' : 'code'}
@@ -624,25 +672,10 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
       <div className="circuit-lab-shell flex h-[100dvh] w-full flex-col overflow-hidden p-2">
         {layout.activeView === 'circuit' ? (
           <>
-            <CircuitLabTopBar
-              projectName={projectName}
-              boardName={editor.currentBoard}
-              codingMode={editor.codingMode}
-              hasUnsavedChanges={hasUnsavedChanges}
-              isSaving={autoSaveManager.isSaving}
-              isConnected={webSerial.isConnected}
-              onProjectNameChange={handleProjectNameChange}
-              onUpload={() => eventBus.emit('compile:upload-request', undefined)}
-              onConnectDevice={() => eventBus.emit('device:connect-toggle-request', undefined)}
-              onSaveProject={() => eventBus.emit('project:save-request', { origin: 'manual' })}
-              onOpenProject={() => router.push('/dashboard')}
-              onNewSketch={handleRequestNewSketch}
-              onExportProject={handleExportProject}
-              onOpenPreferences={openPreferences}
-              onOpenCodingEnvironment={() => layout.setStudioView('code')}
-              saveStatusText={autoSaveManager.visibleSaveStatusText}
-              saveStatusTone={autoSaveManager.visibleSaveStatusTone}
-            />
+            <StudioTopBar {...sharedTopBarProps} steps={virtualSteps('circuit')} simulation={virtualSimulation} onClearCircuit={clearCircuit} framed />
+            <div className="mt-2 empty:hidden">
+              <SimulationWarningBar />
+            </div>
             {virtualProjectRail}
             <div className="mt-2 min-h-0 flex-1">
               <div className="relative h-full min-h-0 overflow-hidden">
@@ -659,34 +692,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
           </>
         ) : (
           <>
-            <CodingEnvironmentTopBar
-              projectName={projectName}
-              boardName={editor.currentBoard}
-              codingMode={editor.codingMode}
-              isSimulationActive={circuit.isSimulationActive}
-              isSimulationBusy={Boolean(circuit.simulationStatus?.isCompiling)}
-              supportsSimulation={compile.supportsSimulation && Boolean(circuit.simulationControls)}
-              canUploadAndSimulate={editor.hasRunnableSimulationCode}
-              canResetSimulation={Boolean(circuit.simulationControls)}
-              componentCount={circuit.virtualComponentCount}
-              mappedPinCount={circuit.virtualMappedPinCount}
-              hasUnsavedChanges={hasUnsavedChanges}
-              isSaving={autoSaveManager.isSaving}
-              isCompiling={compile.isCompiling}
-              onBackToCircuitLab={() => layout.setStudioView('circuit')}
-              onChangeCodingMode={(mode) => eventBus.emit('editor:coding-mode-request', { mode })}
-              onUploadAndSimulate={() => eventBus.emit('simulation:toggle-request', undefined)}
-              onStopSimulation={() => circuit.simulationControls?.stop()}
-              onResetSimulation={() => circuit.simulationControls?.reset()}
-              onSaveProject={() => eventBus.emit('project:save-request', { origin: 'manual' })}
-              onNewSketch={handleRequestNewSketch}
-              onExportProject={handleExportProject}
-              onOpenPreferences={openPreferences}
-              onVerify={() => eventBus.emit('compile:verify-request', undefined)}
-              onUpload={() => eventBus.emit('compile:upload-request', undefined)}
-              saveStatusText={autoSaveManager.visibleSaveStatusText}
-              saveStatusTone={autoSaveManager.visibleSaveStatusTone}
-            />
+            <StudioTopBar {...sharedTopBarProps} steps={virtualSteps('code')} simulation={virtualSimulation} framed />
             {virtualCodingStage}
           </>
         )}
@@ -717,40 +723,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
 
   return (
     <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[color:var(--ide-shell-bg)]">
-      <TopToolbar
-        projectName={projectName}
-        boardName={editor.currentBoard}
-        codingMode={editor.codingMode}
-        environment={editor.environment}
-        isConnected={webSerial.isConnected}
-        connectedBoardName={webSerial.connectedBoard?.name}
-        isCompiling={compile.isCompiling}
-        isSaving={autoSaveManager.isSaving}
-        hasUnsavedChanges={hasUnsavedChanges}
-        leftCollapsed={layout.leftCollapsed}
-        rightCollapsed={layout.rightCollapsed}
-        bottomCollapsed={layout.bottomCollapsed}
-        showPanelControls={!editor.isBlockMode}
-        showBottomToggle={editor.isBlockMode}
-        showStudioToggle={editor.isBlockMode}
-        activeStudioView={layout.activeView}
-        onChangeStudioView={layout.setStudioView}
-        onVerify={() => eventBus.emit('compile:verify-request', undefined)}
-        onUpload={() => eventBus.emit('compile:upload-request', undefined)}
-        onConnectDevice={() => eventBus.emit('device:connect-toggle-request', undefined)}
-        onSelectBoard={handleSelectBoard}
-        onSaveProject={() => eventBus.emit('project:save-request', { origin: 'manual' })}
-        onOpenProject={() => router.push('/dashboard')}
-        onNewSketch={handleRequestNewSketch}
-        onOpenPreferences={openPreferences}
-        onToggleLeft={layout.toggleLeftCollapsed}
-        onToggleRight={layout.toggleRightCollapsed}
-        onToggleBottom={() => layout.setBottomCollapsed((prev) => !prev)}
-        saveStatusText={autoSaveManager.visibleSaveStatusText}
-        saveStatusTone={autoSaveManager.visibleSaveStatusTone}
-        variant={!editor.isBlockMode ? 'arduino-text' : 'default'}
-        onChangeCodingMode={(mode) => eventBus.emit('editor:coding-mode-request', { mode })}
-      />
+      <StudioTopBar {...sharedTopBarProps} />
       {preferencesDialog}
 
       {editor.isBlockMode ? (

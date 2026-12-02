@@ -73,17 +73,20 @@ export default function BackHomeButtons({
       >
         {labelClassName ? <span className={labelClassName}>{backLabel}</span> : backLabel}
       </Button>
-      <Button
-        variant={variant}
-        size={size}
-        icon={<Home size={16} />}
-        onClick={() => router.push(homeHref)}
-        className={cn(buttonClassName, homeClassName)}
-        title={homeLabel}
-        aria-label={homeLabel}
-      >
-        {labelClassName ? <span className={labelClassName}>{homeLabel}</span> : homeLabel}
-      </Button>
+      {/* No Home button on the home page itself. */}
+      {pathname !== homeHref ? (
+        <Button
+          variant={variant}
+          size={size}
+          icon={<Home size={16} />}
+          onClick={() => router.push(homeHref)}
+          className={cn(buttonClassName, homeClassName)}
+          title={homeLabel}
+          aria-label={homeLabel}
+        >
+          {labelClassName ? <span className={labelClassName}>{homeLabel}</span> : homeLabel}
+        </Button>
+      ) : null}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "The main window: Tauri core APIs (events) for the bundled web app.",
+  "description": "The main window: Tauri core APIs (events) for the bundled web app, and whole-app zoom (Ctrl + / Ctrl -).",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:webview:allow-set-webview-zoom"]
 }

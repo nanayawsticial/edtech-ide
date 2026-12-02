@@ -8,7 +8,7 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from 'react';
-import type { StudioView } from '../../TopToolbar';
+import type { StudioView } from '../../StudioTopBar';
 import type { BlockTerminalTab } from '../../BlockTerminalShell';
 import {
   BLOCK_TERMINAL_COLLAPSED_STORAGE_KEY,
