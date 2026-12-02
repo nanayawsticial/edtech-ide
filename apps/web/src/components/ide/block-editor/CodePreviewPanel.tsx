@@ -9,6 +9,8 @@ import { BLOCKLY_CODE_PANEL_COMPACT_MAX_WIDTH } from './config';
 
 type CodePreviewPanelProps = {
   isCompactLayout: boolean;
+  /** Code text size in px (follows the text editor's code size). */
+  fontSize?: number;
   width: number;
   isResizing: boolean;
   onResizeStart: (event: React.PointerEvent<HTMLDivElement>) => void;
@@ -35,6 +37,7 @@ function describeRanges(ranges: CodeLineRange[]) {
  */
 export function CodePreviewPanel({
   isCompactLayout,
+  fontSize = 12,
   width,
   isResizing,
   onResizeStart,
@@ -121,7 +124,10 @@ export function CodePreviewPanel({
         ) : null}
         <div ref={scrollRef} className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-2 py-3">
           {hasCode ? (
-            <pre className="font-mono text-[11px] leading-6 text-[color:var(--blockly-sidebar-text)]">
+            <pre
+              className="font-mono text-[color:var(--blockly-sidebar-text)]"
+              style={{ fontSize: `${fontSize}px`, lineHeight: `${Math.round(fontSize * 1.75)}px` }}
+            >
               {lines.map((text, index) => {
                 const line = index + 1;
                 const isHighlighted = highlightedLines.has(line);

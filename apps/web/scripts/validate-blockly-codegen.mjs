@@ -224,6 +224,33 @@ for (const generatorName of Object.keys(generators)) {
   }
 }
 
+// Running-block trace for the Uno simulator: block numbers are written on the blocks' own lines,
+// so the program keeps its line numbers, and removing the writes gives the original program back.
+{
+  checked += 1;
+  const { instrumentForBlockTrace } = loadModule(path.join(srcRoot, 'lib/blockly/blockTrace.ts'));
+  const workspace = new Blockly.Workspace();
+  const fail = (reason) => failures.push(`arduino     block trace: ${reason}`);
+  try {
+    Blockly.Xml.domToWorkspace(Blockly.utils.xml.textToDom(MAP_SAMPLE_XML), workspace);
+    const { code, blockLineRanges } = buildSourceCodeFromBlocklyWorkspace(workspace, 'arduino');
+    const traced = instrumentForBlockTrace(code, blockLineRanges);
+    if (traced.code.split('\n').length !== code.split('\n').length) fail('the traced program has a different number of lines');
+    if (traced.code.replace(/GPIOR1 = \d+; GPIOR0 = \d+; /g, '') !== code) fail('removing the block numbers does not give the original program');
+    for (const id of ['repeat', 'on', 'wait', 'off']) {
+      if (!traced.blockIds.includes(id)) fail(`block "${id}" has no number`);
+    }
+    const repeatNumber = traced.blockIds.indexOf('repeat') + 1;
+    if (!new RegExp(`GPIOR0 = ${repeatNumber}; for \\(`).test(traced.code)) fail('the repeat block\'s number must be written on its own "for" line');
+    if (/^GPIOR/m.test(traced.code)) fail('a block number was written outside a function');
+    if (showType === 'block-trace') console.log(`--- arduino block trace ---\n${traced.code}\n${JSON.stringify(traced.blockIds)}\n`);
+  } catch (error) {
+    fail(`throws: ${String(error.message || error).slice(0, 120)}`);
+  } finally {
+    workspace.dispose();
+  }
+}
+
 // Whole-program order and pin setup. Part setup (Serial.begin, pinMode, pin objects) must run
 // before the user's own setup blocks, and every pin a digital block uses must exist first.
 function generateProgram(xml, generatorName) {
@@ -261,6 +288,32 @@ const ORDER_SAMPLES = {
       </block></next>
     </block>
   </statement></block></xml>`,
+  // Functions (Blockly's built-in category): one with a parameter that changes a program variable,
+  // one that gives back a fraction, both called from the loop; plus a variable holding text.
+  functions: `<xml xmlns="https://developers.google.com/blockly/xml">
+  <variables><variable id="t">times</variable><variable id="s">score</variable><variable id="m">message</variable></variables>
+  <block type="arduino_setup_loop" x="0" y="0"><statement name="LOOP">
+    <block type="procedures_callnoreturn"><mutation name="blink"><arg name="times"></arg></mutation>
+      <value name="ARG0"><shadow type="math_number"><field name="NUM">3</field></shadow></value>
+      <next><block type="variables_set"><field name="VAR" id="m">message</field><value name="VALUE"><block type="text"><field name="TEXT">hi</field></block></value>
+        <next><block type="arduino_serialPrintln"><value name="TEXT"><block type="procedures_callreturn"><mutation name="half"></mutation></block></value></block></next>
+      </block></next>
+    </block>
+  </statement></block>
+  <block type="procedures_defnoreturn" x="400" y="0"><mutation><arg name="times" varid="t"></arg></mutation><field name="NAME">blink</field>
+    <statement name="STACK">
+      <block type="controls_repeat_ext"><value name="TIMES"><block type="variables_get"><field name="VAR" id="t">times</field></block></value>
+        <statement name="DO"><block type="math_change"><field name="VAR" id="s">score</field><value name="DELTA"><shadow type="math_number"><field name="NUM">1</field></shadow></value></block></statement>
+      </block>
+    </statement>
+  </block>
+  <block type="procedures_defreturn" x="400" y="300"><field name="NAME">half</field>
+    <value name="RETURN"><block type="math_arithmetic"><field name="OP">DIVIDE</field>
+      <value name="A"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+      <value name="B"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
+    </block></value>
+  </block>
+</xml>`,
 };
 const lineIndex = (lines, pattern) => lines.findIndex((line) => pattern.test(line));
 for (const generatorName of Object.keys(generators)) {
@@ -289,6 +342,16 @@ for (const generatorName of Object.keys(generators)) {
       if (!/^long count = 0;/m.test(programs.variables)) fail('variables must be declared as globals (long count = 0;)');
       if (!/count = 5;/.test(programs.variables) || !/count \+= 2;/.test(programs.variables)) fail('set / change variable blocks are missing');
       if (!/for \(long count = 10; count >= 0; count -= 2\)/.test(programs.variables)) fail('"count with from 10 to 0 by 2" must count down');
+      const fn = programs.functions;
+      const fnLines = fn.split('\n');
+      if (!/^void blink\(long times\) \{/m.test(fn)) fail('functions: "to blink with times" must become void blink(long times)');
+      if (/^long times = 0;/m.test(fn)) fail('functions: a parameter must not also be declared as a global');
+      if (lineIndex(fnLines, /^long score = 0;/) < 0 || lineIndex(fnLines, /^long score = 0;/) > lineIndex(fnLines, /^void blink/)) fail('functions: a variable the function changes must be declared before it');
+      if (!/^float half\(\) \{\n  return \(1 \/ 2\.0\);\n\}/m.test(fn)) fail('functions: a function giving back 1 / 2 must return a float, dividing by 2.0 (1 / 2 is 0 in C++)');
+      if (!/^  blink\(3\);/m.test(fn)) fail('functions: the call "blink 3" is missing from loop()');
+      if (!/Serial\.println\(half\(\)\)/.test(fn)) fail('functions: a function call used as a value is missing');
+      if (!/^String message = "";/m.test(fn)) fail('functions: a variable holding text must be a String');
+      if (lineIndex(fnLines, /^void blink/) > lineIndex(fnLines, /^void setup/)) fail('functions: functions must come before setup()');
     } else {
       for (const [name, code] of Object.entries(programs)) {
         const lines = code.split('\n');
@@ -303,6 +366,12 @@ for (const generatorName of Object.keys(generators)) {
       if (!/machine\.Pin\(13, machine\.Pin\.IN\)/.test(programs.explicitInput)) fail('an explicit "set pin 13 to INPUT" must not be replaced');
       if (!/for count in range\(10, -1, -2\)/.test(programs.variables)) fail('"count with from 10 to 0 by 2" must count down');
       if (!/^count = 0$/m.test(programs.variables)) fail('variables must start at 0');
+      const fn = programs.functions;
+      if (!/^def blink\(times\):\n    global score\n/m.test(fn)) fail('functions: "to blink with times" must become def blink(times): with global score');
+      if (/^times = 0$/m.test(fn)) fail('functions: a parameter must not also be set up as a program variable');
+      if (!/^def half\(\):\n    return /m.test(fn)) fail('functions: a function that gives back a value must return it');
+      if (!/^    blink\(3\)$/m.test(fn)) fail('functions: the call "blink 3" is missing from the loop');
+      if (fn.indexOf('def blink') > fn.indexOf('while True:')) fail('functions: functions must be defined before the loop');
     }
   } catch (error) {
     fail(`throws: ${String(error.message || error).slice(0, 120)}`);

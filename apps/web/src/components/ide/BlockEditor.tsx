@@ -1,20 +1,28 @@
 "use client";
 
-import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState } from 'react';
 
 import * as Blockly from 'blockly';
 
 import { defineCustomBlocks } from '@/lib/blockly/blocks';
 import { getBlocklyGridColor, getBlocklyTheme } from '@/lib/blockly/theme';
 import { buildSourceCodeFromBlocklyWorkspace } from '@/lib/blockly/codegen';
+import { downloadBlob, renderWorkspacePng } from '@/lib/blockly/workspaceImage';
+import { getBlockSearchText, matchesSearch } from '@/lib/blockly/blockSearch';
+import { registerBlockHelpMenu } from '@/lib/blockly/blockHelp';
+import { instrumentForBlockTrace } from '@/lib/blockly/blockTrace';
+import { useBlockTraceStore } from '@/stores/blockTraceStore';
 
 import { useBoard, BoardKey } from '@/contexts/BoardContext';
+import { useProject } from '@/contexts/ProjectContext';
 import { useStudioPreferences } from '@/contexts/StudioPreferencesContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useSplitViewEventBus } from './split-view/SplitViewEventBus';
 
 import {
+  buildBlockSearchToolboxXml,
   buildGuidedCategoryToolboxXml,
+  getDynamicCategoryName,
   getGuidedToolboxCategories,
   hideNativeToolboxUi,
   isLikelyBlocklyXmlDocument,
@@ -35,8 +43,12 @@ import {
 } from '@/lib/blockly/codeLineMap';
 
 import {
+  BLOCKLY_CODE_PANEL_AUTO_WIDTH,
   BLOCKLY_FLYOUT_FIXED_WIDTH,
+  BLOCKLY_FLYOUT_NARROW_SCALE,
+  BLOCKLY_FLYOUT_NARROW_WIDTH,
   BLOCKLY_FLYOUT_SCALE,
+  BLOCKLY_LAPTOP_WIDTH,
   BLOCKLY_SYNC_DEBOUNCE_MS,
   DISPLAY_BLOCK_TYPES,
   EMPTY_TOOLBOX_XML,
@@ -52,6 +64,7 @@ import {
   type StabilizedFlyout,
 } from './block-editor/config';
 import { CanvasToolbar } from './block-editor/CanvasToolbar';
+import { BlockDialog, useBlocklyDialogs } from './block-editor/BlockDialog';
 import { CategoryManagerDialog } from './block-editor/CategoryManagerDialog';
 import { CategorySidebar } from './block-editor/CategorySidebar';
 import { CoachCard } from './block-editor/CoachCard';
@@ -95,9 +108,12 @@ export default function BlockEditor({
   const persistedXmlRef = useRef<string | null>(null);
 
   const { currentBoard } = useBoard();
+  const { projectName } = useProject();
   const { theme } = useTheme();
   const eventBus = useSplitViewEventBus();
-  const { showAdvancedBlocks } = useStudioPreferences();
+  const { showAdvancedBlocks, editorFontSize } = useStudioPreferences();
+  // The code beside the blocks follows the code size chosen in the text editor (a little smaller).
+  const codePreviewFontSize = Math.max(11, editorFontSize - 2);
 
   const circuitComponents = useCircuitStore((state) => state.components);
   const circuitNets = useCircuitStore((state) => state.nets);
@@ -129,6 +145,8 @@ export default function BlockEditor({
   const toolboxLearningLevel = useBlocklyStore((state) => state.toolboxLearningLevel);
   const setToolboxLearningLevel = useBlocklyStore((state) => state.setToolboxLearningLevel);
 
+  const blocklyDialog = useBlocklyDialogs();
+  const [undoState, setUndoState] = useState({ canUndo: false, canRedo: false });
   const [workspaceBlockTypes, setWorkspaceBlockTypes] = useState<string[]>([]);
   // Blocks the learner added: a new program already holds "on start" and "forever", which do not count.
   const [addedBlockCount, setAddedBlockCount] = useState(0);
@@ -139,6 +157,52 @@ export default function BlockEditor({
   const selectedBlockIdRef = useRef<string | null>(null);
   const [showCategorySidebar, setShowCategorySidebar] = useState(!isCompactLayout);
   const showExtendedBlocks = showAdvancedBlocks || toolboxLearningLevel === 'explore';
+
+  // The editor's own width decides how much it shows at once (see BLOCKLY_LAPTOP_WIDTH).
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [hostWidth, setHostWidth] = useState(0);
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    setHostWidth(host.clientWidth);
+    const observer = new ResizeObserver(([entry]) => setHostWidth(Math.round(entry.contentRect.width)));
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, []);
+  const isLaptopWidth = hostWidth > 0 && hostWidth < BLOCKLY_LAPTOP_WIDTH;
+  const isRail = !isCompactLayout && isLaptopWidth;
+  const [isRailOpen, setIsRailOpen] = useState(false);
+  const flyoutMetricsRef = useRef({ width: BLOCKLY_FLYOUT_FIXED_WIDTH, scale: BLOCKLY_FLYOUT_SCALE });
+  flyoutMetricsRef.current = isLaptopWidth
+    ? { width: BLOCKLY_FLYOUT_NARROW_WIDTH, scale: BLOCKLY_FLYOUT_NARROW_SCALE }
+    : { width: BLOCKLY_FLYOUT_FIXED_WIDTH, scale: BLOCKLY_FLYOUT_SCALE };
+
+  // "Find a block": the matching blocks from every group the learner can use (null when not searching).
+  const blockSearch = useMemo(
+    () =>
+      categoryQuery.trim()
+        ? buildBlockSearchToolboxXml(
+            currentBoard,
+            categoryQuery,
+            circuitData,
+            codingSnapshot,
+            { learningLevel: toolboxLearningLevel, showAdvancedBlocks: showExtendedBlocks },
+            getBlockSearchText,
+            matchesSearch
+          )
+        : null,
+    [categoryQuery, circuitData, codingSnapshot, currentBoard, showExtendedBlocks, toolboxLearningLevel]
+  );
+  const handleCategorySelectRef = useRef<((categoryId: string) => void) | null>(null);
+
+  // The code panel starts closed where it would squeeze the canvas, until the learner opens or
+  // closes it themselves (that choice is remembered).
+  const hasChosenCodePanel = useBlocklyStore((state) => state.hasChosenCodePanel);
+  const effectiveShowCodePanel = hasChosenCodePanel ? showCodePanel : hostWidth >= BLOCKLY_CODE_PANEL_AUTO_WIDTH;
+  const toggleCodePanel = useCallback(
+    (next?: boolean) => setShowCodePanel(next ?? !effectiveShowCodePanel),
+    [effectiveShowCodePanel, setShowCodePanel]
+  );
 
   useEffect(() => {
     setShowCategorySidebar(!isCompactLayout);
@@ -276,6 +340,26 @@ export default function BlockEditor({
     setWorkspaceBlockTypes((current) => (stringArrayEqual(current, nextTypes) ? current : nextTypes));
   }, [setBlockCount]);
 
+  const syncUndoState = useCallback(() => {
+    const workspace = workspaceRef.current;
+    const next = {
+      canUndo: Boolean(workspace && workspace.getUndoStack().length > 0),
+      canRedo: Boolean(workspace && workspace.getRedoStack().length > 0),
+    };
+    setUndoState((current) => (current.canUndo === next.canUndo && current.canRedo === next.canRedo ? current : next));
+  }, []);
+
+  /**
+   * Loading a program (or the starter blocks) is not something to undo. Blockly records events a
+   * moment after they happen, so the history is cleared just after that.
+   */
+  const clearUndoAfterLoad = useCallback(() => {
+    window.setTimeout(() => {
+      workspaceRef.current?.clearUndo();
+      syncUndoState();
+    }, 0);
+  }, [syncUndoState]);
+
   const serializeWorkspace = useCallback(() => {
     if (!workspaceRef.current) return '';
 
@@ -352,31 +436,33 @@ export default function BlockEditor({
       }
 
       syncBlockCount();
+      clearUndoAfterLoad();
     },
-    [createDefaultSetupBlock, syncBlockCount]
+    [clearUndoAfterLoad, createDefaultSetupBlock, syncBlockCount]
   );
 
   const stabilizeFlyoutViewport = useCallback((flyout: Blockly.IFlyout) => {
   const flyoutApi = flyout as StabilizedFlyout;
 
+  const { width: flyoutWidth, scale: flyoutScale } = flyoutMetricsRef.current;
   if (!flyoutApi.__edtechFixedScale) {
-    flyoutApi.getFlyoutScale = () => BLOCKLY_FLYOUT_SCALE;
+    flyoutApi.getFlyoutScale = () => flyoutMetricsRef.current.scale;
     flyoutApi.__edtechFixedScale = true;
   }
 
   const flyoutWorkspace = flyout.getWorkspace();
   if (!flyoutWorkspace) return;
 
-  flyoutWorkspace.setScale(BLOCKLY_FLYOUT_SCALE);
+  flyoutWorkspace.setScale(flyoutScale);
   flyout.reflow?.();
 
-  const widthChanged = Math.abs((flyoutApi.width_ ?? BLOCKLY_FLYOUT_FIXED_WIDTH) - BLOCKLY_FLYOUT_FIXED_WIDTH) > 0.001;
-  flyoutApi.width_ = BLOCKLY_FLYOUT_FIXED_WIDTH;
+  const widthChanged = Math.abs((flyoutApi.width_ ?? flyoutWidth) - flyoutWidth) > 0.001;
+  flyoutApi.width_ = flyoutWidth;
   flyoutApi.position?.();
 
   const flyoutRoot = flyoutApi.svgGroup_;
   if (flyoutRoot) {
-    flyoutRoot.setAttribute('width', String(BLOCKLY_FLYOUT_FIXED_WIDTH));
+    flyoutRoot.setAttribute('width', String(flyoutWidth));
     flyoutRoot.style.overflow = 'hidden';
   }
 
@@ -389,7 +475,7 @@ export default function BlockEditor({
   }) | null;
 
   if (targetWorkspace && widthChanged) {
-    targetWorkspace.translate?.(targetWorkspace.scrollX + BLOCKLY_FLYOUT_FIXED_WIDTH, targetWorkspace.scrollY);
+    targetWorkspace.translate?.(targetWorkspace.scrollX + flyoutWidth, targetWorkspace.scrollY);
   }
 
   targetWorkspace?.resizeContents?.();
@@ -409,24 +495,51 @@ const showCategoryFlyout = useCallback(
     stabilizeFlyoutViewport(flyout);
 
     const nextCategory = (categoryName || '').trim();
-    const flyoutXmlText = nextCategory
+    let flyoutXmlText = nextCategory
       ? buildGuidedCategoryToolboxXml(board, nextCategory, circuitData, codingSnapshot, {
           learningLevel: toolboxLearningLevel,
           showAdvancedBlocks: showExtendedBlocks,
         })
       : EMPTY_TOOLBOX_XML;
 
-    const flyoutXml = Blockly.utils.xml.textToDom(flyoutXmlText);
+    // While searching, the drawer holds the matching blocks from every group instead.
+    if (blockSearch) {
+      const workspace = workspaceRef.current;
+      for (const groupId of blockSearch.dynamicGroupIds) {
+        workspace.registerButtonCallback(`open-group-${groupId}`, () => handleCategorySelectRef.current?.(groupId));
+      }
+      const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      const quoted = escape(categoryQuery.trim());
+      if (blockSearch.count > 0 || blockSearch.dynamicGroupIds.length > 0) {
+        flyoutXmlText = blockSearch.xml;
+      } else {
+        const hint = blockSearch.countAtAllLevels > 0
+          ? `<label text="${blockSearch.countAtAllLevels} more at the Explore level."></label>`
+          : '<label text="Try another word, such as wait, light or sound."></label>';
+        flyoutXmlText = `<xml xmlns="https://developers.google.com/blockly/xml"><label text="No blocks match &quot;${quoted}&quot;."></label>${hint}</xml>`;
+      }
+    }
 
     flyoutApi.setAutoClose?.(false);
     flyoutApi.setContainerVisible?.(true);
     flyoutApi.setVisible?.(true);
 
-    flyout.show(Array.from(flyoutXml.childNodes) as unknown as Blockly.utils.toolbox.FlyoutItemInfoArray);
+    // Variables and Functions are filled by Blockly itself ("Create variable…", one block per
+    // variable or function made so far).
+    const dynamicCategory = getDynamicCategoryName(flyoutXmlText);
+    if (dynamicCategory) {
+      flyout.show(dynamicCategory);
+    } else {
+      const flyoutXml = Blockly.utils.xml.textToDom(flyoutXmlText);
+      flyout.show(Array.from(flyoutXml.childNodes) as unknown as Blockly.utils.toolbox.FlyoutItemInfoArray);
+    }
     stabilizeFlyoutViewport(flyout);
   },
-  [circuitData, codingSnapshot, showExtendedBlocks, stabilizeFlyoutViewport, toolboxLearningLevel]
+  [blockSearch, categoryQuery, circuitData, codingSnapshot, showExtendedBlocks, stabilizeFlyoutViewport, toolboxLearningLevel]
 );
+
+const showCategoryFlyoutRef = useRef(showCategoryFlyout);
+showCategoryFlyoutRef.current = showCategoryFlyout;
 
 const hideCategoryFlyout = useCallback(() => {
     const flyout = workspaceRef.current?.getFlyout();
@@ -471,6 +584,13 @@ const handleGenerate = useCallback((force = false) => {
       setGeneratedPreviewCode((prev) => (prev === result.code ? prev : result.code));
       setPreviewWarning((prev) => (prev === warning ? prev : warning));
       setBlockLineRanges(result.blockLineRanges);
+      // For the Uno simulator: the same program with block numbers, so the running block lights up.
+      if (generatorTypeRef.current === 'arduino') {
+        const traced = instrumentForBlockTrace(result.code, result.blockLineRanges);
+        useBlockTraceStore.getState().setProgram(result.code, traced.code, traced.blockIds);
+      } else {
+        useBlockTraceStore.getState().clearProgram();
+      }
       refreshSelectedBlockAncestry();
 
       if (force || sourceCodeRef.current !== result.code) {
@@ -489,10 +609,22 @@ const handleGenerate = useCallback((force = false) => {
     [emitBlocklyChanged, handleGenerate]
   );
 
+  // The Variables and Functions drawers list what has been made so far, so they are rebuilt when a
+  // variable or function is added, renamed or removed.
+  const refreshDynamicFlyout = useCallback(() => {
+    const category = selectedCategoryNameRef.current;
+    if (!isFlyoutVisibleRef.current || (category !== 'variables' && category !== 'functions')) return;
+    showCategoryFlyoutRef.current?.(currentBoardRef.current, category);
+  }, []);
+
   const onWorkspaceChange = useCallback(
     (e: Blockly.Events.Abstract) => {
       if (e.type === Blockly.Events.VIEWPORT_CHANGE) {
         syncFlyoutScale();
+      }
+
+      if (e.type === Blockly.Events.VAR_CREATE || e.type === Blockly.Events.VAR_RENAME || e.type === Blockly.Events.VAR_DELETE) {
+        refreshDynamicFlyout();
       }
 
       if (e.type === Blockly.Events.SELECTED) {
@@ -501,6 +633,8 @@ const handleGenerate = useCallback((force = false) => {
       }
 
       if (e.isUiEvent || e.type === Blockly.Events.FINISHED_LOADING) return;
+
+      syncUndoState();
 
       if (e.type === Blockly.Events.BLOCK_DRAG || e.type === Blockly.Events.BLOCK_MOVE) {
         const motionEvent = e as BlocklyMotionEvent;
@@ -516,10 +650,12 @@ const handleGenerate = useCallback((force = false) => {
 
       debounceTimerRef.current = setTimeout(() => {
         flushBlocklySync();
+        // A new or renamed function adds its "call" block to the Functions drawer.
+        if (selectedCategoryNameRef.current === 'functions') refreshDynamicFlyout();
         debounceTimerRef.current = null;
       }, BLOCKLY_SYNC_DEBOUNCE_MS);
     },
-    [flushBlocklySync, refreshSelectedBlockAncestry, syncBlockCount, syncFlyoutScale]
+    [flushBlocklySync, refreshDynamicFlyout, refreshSelectedBlockAncestry, syncBlockCount, syncFlyoutScale, syncUndoState]
   );
 
   const initializeWorkspace = useCallback(
@@ -532,6 +668,8 @@ const handleGenerate = useCallback((force = false) => {
         theme: blocklyTheme,
         renderer: 'zelos',
         trashcan: true,
+        // Right-click a block → Add Comment; comments also appear in the generated code.
+        comments: true,
         move: { scrollbars: true, drag: true, wheel: true },
         zoom: { controls: true, wheel: true, startScale: 1, maxScale: 2.4, minScale: 0.42, scaleSpeed: 1.12 },
         grid: {
@@ -587,6 +725,7 @@ const handleGenerate = useCallback((force = false) => {
 
   useEffect(() => {
     defineCustomBlocks();
+    registerBlockHelpMenu();
 
     return () => {
       if (workspaceRef.current) {
@@ -702,6 +841,45 @@ const handleGenerate = useCallback((force = false) => {
     return () => resizeObserver.disconnect();
   }, []);
 
+  // During an Uno simulation, light up the block that is running (lib/blockly/blockTrace.ts).
+  const runningBlockId = useBlockTraceStore((state) => state.runningBlockId);
+  useEffect(() => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    const block = runningBlockId ? workspace.getBlockById(runningBlockId) : null;
+    workspace.highlightBlock(block ? block.id : null);
+  }, [runningBlockId]);
+
+  // The drawer is narrower at laptop widths: lay it out again when that changes.
+  useEffect(() => {
+    if (!workspaceRef.current) return;
+    syncFlyoutScale();
+    Blockly.svgResize(workspaceRef.current);
+  }, [isLaptopWidth, syncFlyoutScale]);
+
+  // Ctrl + / Ctrl − / Ctrl 0 zoom the blocks (as they size the code in the text editor), never
+  // the whole window.
+  useEffect(() => {
+    const handleZoomKey = (event: KeyboardEvent) => {
+      const workspace = workspaceRef.current;
+      if (!workspace || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      let handled = true;
+      if (event.key === '+' || event.key === '=' || event.code === 'NumpadAdd') workspace.zoomCenter(1);
+      else if (event.key === '-' || event.key === '_' || event.code === 'NumpadSubtract') workspace.zoomCenter(-1);
+      else if (event.key === '0' || event.code === 'Numpad0') {
+        workspace.setScale(1);
+        workspace.scrollCenter();
+      } else handled = false;
+      if (!handled) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener('keydown', handleZoomKey, { capture: true });
+    return () => window.removeEventListener('keydown', handleZoomKey, { capture: true });
+  }, []);
+
   const handleCodePanelResizeStart = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.stopPropagation();
@@ -729,9 +907,46 @@ const handleGenerate = useCallback((force = false) => {
     workspaceRef.current?.cleanUp();
   }, []);
 
+  const handleSavePicture = useCallback(async () => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    const background = getComputedStyle(containerRef.current ?? document.body).getPropertyValue('--blockly-canvas-to').trim() || '#1b1430';
+    try {
+      const png = await renderWorkspacePng(workspace, background);
+      if (!png) return;
+      const name = (projectName || 'blocks').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '') || 'blocks';
+      downloadBlob(png, `${name}.png`);
+    } catch (error) {
+      Blockly.dialog.alert(error instanceof Error ? error.message : 'The blocks could not be saved as a picture.');
+    }
+  }, [projectName]);
+
+  const handleUndo = useCallback(() => workspaceRef.current?.undo(false), []);
+  const handleRedo = useCallback(() => workspaceRef.current?.undo(true), []);
+
+  /** Back to an empty program ("on start" and "forever"), as one step Undo can reverse. */
+  const handleClearAll = useCallback(() => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    const count = workspace.getAllBlocks(false).filter((block) => !block.isShadow() && !ROOT_FLOW_BLOCK_TYPES.has(block.type)).length;
+    if (count === 0) return;
+    Blockly.dialog.confirm(`Remove all ${count} ${count === 1 ? 'block' : 'blocks'}? Undo brings them back.`, (confirmed) => {
+      if (!confirmed || !workspaceRef.current) return;
+      Blockly.Events.setGroup(true);
+      try {
+        workspaceRef.current.getTopBlocks(false).forEach((block) => block.dispose(false));
+        createDefaultSetupBlock();
+      } finally {
+        Blockly.Events.setGroup(false);
+      }
+    });
+  }, [createDefaultSetupBlock]);
+
   const handleCategorySelect = useCallback(
     (categoryId: string) => {
       selectedCategoryNameRef.current = categoryId;
+      // Picking a group ends a search, so the drawer shows that group.
+      setCategoryQuery('');
 
       onSelectCategory?.(categoryId);
 
@@ -740,6 +955,7 @@ const handleGenerate = useCallback((force = false) => {
       if (isCompactLayout) {
         setShowCategorySidebar(false);
       }
+      setIsRailOpen(false);
 
       if (!workspaceRef.current) {
         return;
@@ -753,7 +969,17 @@ const handleGenerate = useCallback((force = false) => {
 
       Blockly.svgResize(workspaceRef.current);
     },
-    [currentBoard, isCompactLayout, onSelectCategory, showCategoryFlyout, syncFlyoutScale]
+    [currentBoard, isCompactLayout, onSelectCategory, setCategoryQuery, showCategoryFlyout, syncFlyoutScale]
+  );
+  handleCategorySelectRef.current = handleCategorySelect;
+
+  /** Typing a search opens the drawer with the matching blocks. */
+  const handleSearchChange = useCallback(
+    (query: string) => {
+      setCategoryQuery(query);
+      if (query.trim()) setIsFlyoutVisible(true);
+    },
+    [setCategoryQuery, setIsFlyoutVisible]
   );
 
     const handleStageClickCapture = useCallback(
@@ -831,17 +1057,14 @@ const handleGenerate = useCallback((force = false) => {
     availableCategories.find((category) => category.id === activeCategoryName) ?? availableCategories[0] ?? FALLBACK_START_CATEGORY;
 
   const filteredCategories = useMemo(() => {
-    const normalizedQuery = categoryQuery.trim().toLowerCase();
-
-    if (!normalizedQuery) {
+    if (!blockSearch) {
       return availableCategories;
     }
 
-    return availableCategories.filter((category) =>
-      category.label.toLowerCase().includes(normalizedQuery) ||
-      category.description.toLowerCase().includes(normalizedQuery)
-    );
-  }, [availableCategories, categoryQuery]);
+    // While searching, only the groups with matching blocks (or a matching name).
+    const matched = new Set(blockSearch.groupIds);
+    return availableCategories.filter((category) => matched.has(category.id));
+  }, [availableCategories, blockSearch]);
 
   const availableBlockTypeSet = useMemo(
     () => new Set(codingSnapshot.availableBlockTypes),
@@ -882,19 +1105,19 @@ const handleGenerate = useCallback((force = false) => {
         hasRootFlowBlock,
         hasTimingBlock,
         hasPreviewWarning,
-        showCodePanel,
+        showCodePanel: effectiveShowCodePanel,
         learningLevel: toolboxLearningLevel,
         blockCount,
       }),
     [
       availableBlockTypeSet,
       blockCount,
+      effectiveShowCodePanel,
       hasCodeReadyComponent,
       hasPreviewWarning,
       hasRootFlowBlock,
       hasTimingBlock,
       orphanedCircuitBlockTypes.length,
-      showCodePanel,
       toolboxLearningLevel,
       workspaceBlockTypes,
       workspaceLooksEmpty,
@@ -905,14 +1128,17 @@ const handleGenerate = useCallback((force = false) => {
   // the code panel is open, which it is by default).
   const [hasComparedCode, setHasComparedCode] = useState(false);
   const selectedIsOwnBlock = selectedBlockAncestry.length > 0 && !workspaceLooksEmpty;
-  if (!hasComparedCode && showCodePanel && selectedIsOwnBlock) {
+  if (!hasComparedCode && effectiveShowCodePanel && selectedIsOwnBlock) {
     setHasComparedCode(true);
   }
   const coachMilestones = useMemo(
-    () => getCoachMilestones({ workspaceLooksEmpty, hasRootFlowBlock, hasPreviewWarning, hasTimingBlock, showCodePanel, hasComparedCode }),
-    [hasComparedCode, hasPreviewWarning, hasRootFlowBlock, hasTimingBlock, showCodePanel, workspaceLooksEmpty]
+    () => getCoachMilestones({ workspaceLooksEmpty, hasRootFlowBlock, hasPreviewWarning, hasTimingBlock, showCodePanel: effectiveShowCodePanel, hasComparedCode }),
+    [effectiveShowCodePanel, hasComparedCode, hasPreviewWarning, hasRootFlowBlock, hasTimingBlock, workspaceLooksEmpty]
   );
-  const [isCoachOpen, setIsCoachOpen] = useState(true);
+  // The Next step card starts folded where it would cover the blocks; the learner's own
+  // open/close wins after that.
+  const [coachChoice, setIsCoachOpen] = useState<boolean | null>(null);
+  const isCoachOpen = coachChoice ?? (hostWidth > 0 && !isLaptopWidth);
 
   const highlightedCodeRanges = useMemo(
     () => getRangesForAncestry(blockLineRanges, selectedBlockAncestry),
@@ -1035,16 +1261,23 @@ const handleGenerate = useCallback((force = false) => {
     hasDisplayStarterBlocks && (activeCategoryName === 'displays' || activeCategoryName === 'your-circuit');
 
   return (
-    <div className="custom-blockly-host relative flex h-full w-full min-h-0 min-w-0 flex-1 overflow-hidden rounded-[22px] border border-[var(--blockly-shell-border)] bg-[image:var(--blockly-shell-bg)] shadow-[var(--blockly-shell-shadow)] sm:rounded-[30px]" data-flyout-visible={isFlyoutVisible ? 'true' : 'false'}>
+    <div
+      ref={hostRef}
+      className="custom-blockly-host relative flex h-full w-full min-h-0 min-w-0 flex-1 overflow-hidden rounded-[22px] border border-[var(--blockly-shell-border)] bg-[image:var(--blockly-shell-bg)] shadow-[var(--blockly-shell-shadow)] sm:rounded-[30px]"
+      data-flyout-visible={isFlyoutVisible ? 'true' : 'false'}
+      style={{ '--blockly-flyout-width': `${isLaptopWidth ? BLOCKLY_FLYOUT_NARROW_WIDTH : BLOCKLY_FLYOUT_FIXED_WIDTH}px` } as React.CSSProperties}
+    >
       <CategorySidebar
         isCompactLayout={isCompactLayout}
-        isOpen={showCategorySidebar}
-        onClose={() => setShowCategorySidebar(false)}
+        isRail={isRail}
+        isOpen={isRail ? isRailOpen : showCategorySidebar}
+        onOpen={() => setIsRailOpen(true)}
+        onClose={() => (isRail ? setIsRailOpen(false) : setShowCategorySidebar(false))}
         boardName={boardLabel(currentBoard)}
         learningLevel={toolboxLearningLevel}
         onLearningLevelChange={setToolboxLearningLevel}
         query={categoryQuery}
-        onQueryChange={setCategoryQuery}
+        onQueryChange={handleSearchChange}
         displayStarters={shouldShowDisplayWizard ? displayStarters : []}
         onInsertDisplayStarter={insertDisplayStarter}
         categories={filteredCategories}
@@ -1057,16 +1290,26 @@ const handleGenerate = useCallback((force = false) => {
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <CanvasToolbar
-            activeCategoryLabel={activeCategory.label}
+            activeCategoryLabel={blockSearch ? `${blockSearch.count} found` : activeCategory.label}
             isCompactLayout={isCompactLayout}
             isSidebarOpen={showCategorySidebar}
             onToggleSidebar={() => setShowCategorySidebar((value) => !value)}
             blockCount={blockCount}
+            canUndo={undoState.canUndo}
+            canRedo={undoState.canRedo}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
             onFit={handleFitWorkspace}
             onCenter={handleCenterWorkspace}
             onArrange={handleCleanWorkspace}
-            showCodePanel={showCodePanel}
-            onToggleCodePanel={() => setShowCodePanel((v) => !v)}
+            onClearAll={handleClearAll}
+            onSavePicture={handleSavePicture}
+            showCodePanel={effectiveShowCodePanel}
+            onToggleCodePanel={() => toggleCodePanel()}
+            // The sidebar has its own search box; the icon column and the compact layout don't.
+            showSearch={isRail || isCompactLayout}
+            searchQuery={categoryQuery}
+            onSearchChange={handleSearchChange}
           />
 
           <div
@@ -1085,21 +1328,26 @@ const handleGenerate = useCallback((force = false) => {
           </div>
         </div>
 
-        {showCodePanel ? (
+        {effectiveShowCodePanel ? (
           <CodePreviewPanel
             isCompactLayout={isCompactLayout}
+            fontSize={codePreviewFontSize}
             width={codePanelWidth}
             isResizing={isCodePanelResizing}
             onResizeStart={handleCodePanelResizeStart}
             warning={previewWarning}
             code={generatedPreviewCode}
-            onClose={() => setShowCodePanel(false)}
+            onClose={() => toggleCodePanel(false)}
             highlightedRanges={highlightedCodeRanges}
             mappedLines={mappedCodeLines}
             onLineClick={handleCodeLineClick}
           />
         ) : null}
       </div>
+
+      {blocklyDialog.request ? (
+        <BlockDialog key={blocklyDialog.request.message} request={blocklyDialog.request} onClose={blocklyDialog.close} />
+      ) : null}
 
       {isCategoryManagerOpen ? (
         <CategoryManagerDialog

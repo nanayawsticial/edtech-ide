@@ -12,6 +12,8 @@ const BLOCKLY_STORAGE_KEY = "edtech:blockly-ui-state";
 interface BlocklyStoreState {
   selectedCategoryName: string;
   showCodePanel: boolean;
+  /** False until the learner opens or closes the code panel; until then its width decides. */
+  hasChosenCodePanel: boolean;
   codePanelWidth: number;
   isCodePanelResizing: boolean;
   generatedPreviewCode: string;
@@ -63,6 +65,7 @@ function stringArrayEqual(left: string[], right: string[]) {
 const initialState: BlocklyStoreState = {
   selectedCategoryName: "start",
   showCodePanel: true,
+  hasChosenCodePanel: false,
   codePanelWidth: BLOCKLY_CODE_PANEL_DEFAULT_WIDTH,
   isCodePanelResizing: false,
   generatedPreviewCode: "",
@@ -87,7 +90,7 @@ export const useBlocklyStore = create<BlocklyStore>()(
       setShowCodePanel: (value) =>
         set((state) => {
           const next = typeof value === "function" ? value(state.showCodePanel) : value;
-          return state.showCodePanel === next ? state : { showCodePanel: next };
+          return state.showCodePanel === next && state.hasChosenCodePanel ? state : { showCodePanel: next, hasChosenCodePanel: true };
         }),
 
       setCodePanelWidth: (width) =>
@@ -151,6 +154,7 @@ export const useBlocklyStore = create<BlocklyStore>()(
       storage: createJSONStorage(() => window.localStorage),
       partialize: (state) => ({
         showCodePanel: state.showCodePanel,
+        hasChosenCodePanel: state.hasChosenCodePanel,
         codePanelWidth: state.codePanelWidth,
         hiddenCategoryIds: state.hiddenCategoryIds,
         selectedCategoryName: state.selectedCategoryName,

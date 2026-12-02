@@ -11,6 +11,7 @@ import type {
 } from '@/lib/simulator/simulationTypes';
 import type { LcdState as LcdScreenState } from '@/lib/simulator/lcdI2cDecoder';
 import { useSimulationStore } from '@/stores/simulationStore';
+import { useBlockTraceStore } from '@/stores/blockTraceStore';
 
 type WorkerInMessage =
   | { type: 'run'; hex: string }
@@ -32,6 +33,7 @@ type WorkerOutMessage =
   | { type: 'neopixel-frame'; pin: string; colors: string[]; cycle: number }
   | { type: 'lcd-state'; address: number; lines: [string, string]; backlight: boolean; displayOn: boolean }
   | { type: 'pwm-duty'; pin: string; duty: number | null }
+  | { type: 'block-marker'; marker: number }
   | { type: 'error'; message: string };
 
 function normalizePinId(pin: string | number) {
@@ -229,10 +231,14 @@ export function useAvrSimulation(): UseAvrSimulationReturn {
           break;
         case 'serial-byte':
           break;
+        case 'block-marker':
+          useBlockTraceStore.getState().setRunningMarker(message.marker);
+          break;
         case 'error':
           setError(message.message);
           setIsRunning(false);
           setIsReady(false);
+          useBlockTraceStore.getState().stopRun();
           break;
         default:
           break;
@@ -303,6 +309,7 @@ export function useAvrSimulation(): UseAvrSimulationReturn {
     workerRef.current.postMessage({ type: 'stop' } as WorkerInMessage);
     setIsRunning(false);
     setIsReady(false);
+    useBlockTraceStore.getState().stopRun();
   }, []);
 
   const reset = useCallback(() => {
@@ -314,6 +321,7 @@ export function useAvrSimulation(): UseAvrSimulationReturn {
     setIsRunning(false);
     setIsReady(false);
     setError(null);
+    useBlockTraceStore.getState().stopRun();
     clearRuntimeState();
   }, [clearRuntimeState]);
 

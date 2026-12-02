@@ -48,6 +48,7 @@ type OutboundMessage =
   | { type: 'neopixel-frame'; pin: string; colors: string[]; cycle: number }
   | { type: 'lcd-state'; address: number; lines: [string, string]; backlight: boolean; displayOn: boolean }
   | { type: 'pwm-duty'; pin: string; duty: number | null }
+  | { type: 'block-marker'; marker: number }
   | { type: 'error'; message: string };
 
 const FLASH_SIZE = 0x8000;
@@ -538,6 +539,15 @@ function startSimulation(programBytes: Uint8Array) {
 
   twi.eventHandler = new InstrumentedTWIHandler(twi, cpu) as any;
 
+  // Block programs write the running block's number to GPIOR1 (high) then GPIOR0 (low); see
+  // lib/blockly/blockTrace.ts. Reported at most once per frame, and only when it changes.
+  let blockMarker = 0;
+  let reportedBlockMarker = 0;
+  cpu.writeHooks[0x3e] = (value) => {
+    blockMarker = (cpu.data[0x4a] << 8) | value;
+    return false;
+  };
+
   emitPortChanges(cpu, portD, ['0', '1', '2', '3', '4', '5', '6', '7']);
   emitPortChanges(cpu, portB, ['8', '9', '10', '11', '12', '13']);
   emitPortChanges(cpu, portC, ['A0', 'A1', 'A2', 'A3', 'A4', 'A5']);
@@ -556,6 +566,10 @@ function startSimulation(programBytes: Uint8Array) {
 
     drainSerialQueue(cpu);
     flushDecodedPeripherals(cpu);
+    if (blockMarker !== reportedBlockMarker) {
+      reportedBlockMarker = blockMarker;
+      self.postMessage({ type: 'block-marker', marker: blockMarker } as OutboundMessage);
+    }
   }, 16);
 
   self.postMessage({ type: 'ready' } as OutboundMessage);

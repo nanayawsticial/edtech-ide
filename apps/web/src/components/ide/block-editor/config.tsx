@@ -33,6 +33,17 @@ export const EMPTY_TOOLBOX_XML = '<xml xmlns="https://developers.google.com/bloc
 
 export const BLOCKLY_FLYOUT_SCALE = 0.9;
 export const BLOCKLY_FLYOUT_FIXED_WIDTH = 320;
+/** The block drawer at laptop widths: narrower, with slightly smaller blocks. */
+export const BLOCKLY_FLYOUT_NARROW_SCALE = 0.8;
+export const BLOCKLY_FLYOUT_NARROW_WIDTH = 284;
+
+/**
+ * Block editor widths (its own width, not the window's) below which space is saved: the groups
+ * become a column of icons, the drawer narrows and the Next step card starts folded; and below
+ * which the code panel starts closed (until the learner opens it).
+ */
+export const BLOCKLY_LAPTOP_WIDTH = 1500;
+export const BLOCKLY_CODE_PANEL_AUTO_WIDTH = 1400;
 // Panel width and visibility are persisted by the blockly store (src/stores/blocklyStore.ts).
 export const BLOCKLY_CODE_PANEL_MIN_WIDTH = 280;
 export const BLOCKLY_CODE_PANEL_MAX_WIDTH = 520;
