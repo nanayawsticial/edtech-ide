@@ -1,4 +1,4 @@
-﻿@import "tailwindcss";
+@import "tailwindcss";
 
 /*
    THEME TOKENS
@@ -689,6 +689,13 @@ div.blocklyToolboxDiv {
   fill: #270e5b !important;
 }
 
+/* The block running in the simulator (workspace.highlightBlock): a yellow outline and glow. */
+.custom-blockly-host .blocklyHighlighted > .blocklyPath {
+  stroke: #fde047 !important;
+  stroke-width: 3px !important;
+  filter: drop-shadow(0 0 7px rgba(253, 224, 71, 0.9)) !important;
+}
+
 .custom-blockly-host .blocklyFlyoutBackground {
   fill: rgba(99, 57, 186, 0.96) !important;
   stroke: rgba(134, 78, 251, 0.34) !important;
@@ -696,8 +703,8 @@ div.blocklyToolboxDiv {
 }
 
 .custom-blockly-host .blocklyFlyout {
-  width: 320px !important;
-  max-width: 320px !important;
+  width: var(--blockly-flyout-width, 320px) !important;
+  max-width: var(--blockly-flyout-width, 320px) !important;
   overflow: hidden !important;
   filter: drop-shadow(14px 0 24px rgba(9, 4, 25, 0.42));
 }
@@ -1183,8 +1190,8 @@ html[data-theme='magma'] .custom-blockly-host {
 }
 
 .custom-blockly-host .blocklyFlyout {
-  width: 320px !important;
-  max-width: 320px !important;
+  width: var(--blockly-flyout-width, 320px) !important;
+  max-width: var(--blockly-flyout-width, 320px) !important;
   overflow: hidden !important;
   filter: drop-shadow(14px 0 24px rgba(9, 4, 25, 0.32));
 }

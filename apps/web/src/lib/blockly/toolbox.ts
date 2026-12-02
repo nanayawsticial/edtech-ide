@@ -426,6 +426,15 @@ function isCustomCategory(categoryNode: Element) {
   return ['VARIABLE', 'PROCEDURE'].includes(categoryNode.getAttribute('custom') || '');
 }
 
+/**
+ * The name of Blockly's dynamic category ("VARIABLE", "PROCEDURE") when a drawer's XML is one of
+ * them; the drawer is then filled by Blockly (flyout.show(name)) instead of from fixed blocks.
+ */
+export function getDynamicCategoryName(flyoutXmlText: string) {
+  const match = flyoutXmlText.match(/^<xml[^>]*>\s*<category\b[^>]*\bcustom="([A-Z_]+)"/);
+  return match ? match[1] : null;
+}
+
 function buildMergedCategoryXml(categoryNodes: Element[]) {
   if (categoryNodes.length === 0) {
     return EMPTY_TOOLBOX_XML;
@@ -478,6 +487,94 @@ export function buildGuidedCategoryToolboxXml(
   return buildMergedCategoryXml(selectedNodes);
 }
 
+export interface BlockSearchResult {
+  /** The drawer's contents: each group's matching blocks under the group's name. */
+  xml: string;
+  /** Blocks found at the learner's level. */
+  count: number;
+  /** Blocks found at every level (to suggest a higher level when none are found). */
+  countAtAllLevels: number;
+  /** Groups with something that matches (blocks, or the group's own name). */
+  groupIds: string[];
+  /** Variables / Functions matched by name: the drawer offers a button that opens them. */
+  dynamicGroupIds: string[];
+}
+
+/**
+ * Blocks whose words match the search, from every group the learner can use, for the drawer.
+ * Variables and Functions are made by Blockly when opened, so a match offers a button instead.
+ */
+export function buildBlockSearchToolboxXml(
+  board: BoardKey,
+  query: string,
+  circuitData: CircuitData | undefined,
+  codingSnapshot: CodingCircuitSnapshot | undefined,
+  options: ToolboxBuildOptions,
+  getText: (blockType: string) => string,
+  matches: (text: string, query: string) => boolean,
+): BlockSearchResult {
+  const empty: BlockSearchResult = { xml: EMPTY_TOOLBOX_XML, count: 0, countAtAllLevels: 0, groupIds: [], dynamicGroupIds: [] };
+  if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined' || !query.trim()) return empty;
+
+  const learningLevel = options.learningLevel || 'starter';
+  const parser = new DOMParser();
+  const serializer = new XMLSerializer();
+  const escapeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
+  const search = (level: ToolboxLearningLevel, toolboxOptions: ToolboxBuildOptions) => {
+    const doc = parser.parseFromString(getToolboxForBoard(board, circuitData, codingSnapshot, toolboxOptions), 'text/xml');
+    const categoryNodes = Array.from(doc.getElementsByTagName('category'));
+    let xml = '';
+    let count = 0;
+    const groupIds: string[] = [];
+    const dynamicGroupIds: string[] = [];
+    for (const group of getGuidedToolboxGroups(level)) {
+      const groupNameMatches = matches(`${group.label} ${group.description}`.toLowerCase(), query);
+      const nodes = group.categoryNames
+        .map((categoryName) => getCategoryNodeByName(categoryNodes, categoryName))
+        .filter((categoryNode): categoryNode is Element => Boolean(categoryNode));
+      if (nodes.some(isCustomCategory)) {
+        if (groupNameMatches) {
+          dynamicGroupIds.push(group.id);
+          groupIds.push(group.id);
+          xml += `<label text="${escapeAttribute(group.label)}"></label><button text="Open ${escapeAttribute(group.label)}" callbackKey="open-group-${group.id}"></button>`;
+        }
+        continue;
+      }
+      let groupXml = '';
+      const seen = new Set<string>();
+      for (const node of nodes.map((categoryNode) => filterCategoryByBoardSupport(categoryNode, board))) {
+        for (const child of Array.from(node.children)) {
+          if (child.tagName.toLowerCase() !== 'block') continue;
+          const type = child.getAttribute('type') || '';
+          // The same block can sit in a group twice with different starting values; list both.
+          const key = `${type}:${serializer.serializeToString(child)}`;
+          if (seen.has(key)) continue;
+          if (!groupNameMatches && !matches(`${getText(type)} ${group.label.toLowerCase()}`, query)) continue;
+          seen.add(key);
+          groupXml += serializer.serializeToString(child);
+          count += 1;
+        }
+      }
+      if (groupXml) {
+        groupIds.push(group.id);
+        xml += `<label text="${escapeAttribute(group.label)}"></label>${groupXml}<sep gap="20"></sep>`;
+      }
+    }
+    return { xml, count, groupIds, dynamicGroupIds };
+  };
+
+  const atLevel = search(learningLevel, options);
+  const atAllLevels = learningLevel === 'explore' ? atLevel : search('explore', { ...options, showAdvancedBlocks: true });
+  return {
+    xml: `<xml xmlns="https://developers.google.com/blockly/xml">${atLevel.xml}</xml>`,
+    count: atLevel.count,
+    countAtAllLevels: atAllLevels.count,
+    groupIds: atLevel.groupIds,
+    dynamicGroupIds: atLevel.dynamicGroupIds,
+  };
+}
+
 export function getGuidedToolboxCategories(
   board: BoardKey,
   circuitData?: CircuitData,
@@ -499,18 +596,22 @@ export function getGuidedToolboxCategories(
         .map((categoryName) => getCategoryNodeByName(categoryNodes, categoryName))
         .filter((categoryNode): categoryNode is Element => Boolean(categoryNode));
       const blockCount = sourceNodes.reduce((total, categoryNode) => total + categoryNode.getElementsByTagName('block').length, 0);
+      const isDynamic = sourceNodes.some((categoryNode) => categoryNode.hasAttribute('custom'));
 
       return {
         id: group.id,
         label: group.label,
         description: group.description,
         blockCount,
-        isDynamic: sourceNodes.some((categoryNode) => categoryNode.hasAttribute('custom')),
-        isEmpty: blockCount === 0,
+        isDynamic,
+        // Variables and Functions are never locked: Blockly fills them when they open.
+        isEmpty: blockCount === 0 && !isDynamic,
         sourceCategoryNames: group.categoryNames,
         keepWhenEmpty: Boolean(group.keepWhenEmpty),
       };
     })
+    // Variables and Functions hold no fixed blocks (Blockly fills them when they open), so they
+    // count as empty but are kept.
     .filter((group) => !group.isEmpty || group.keepWhenEmpty)
     .map(({ keepWhenEmpty: _keepWhenEmpty, ...group }) => group);
 }

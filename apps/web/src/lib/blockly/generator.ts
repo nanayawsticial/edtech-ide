@@ -90,10 +90,27 @@ arduinoGenerator.INDENT = '  ';
     return code;
 };
 
+/**
+ * A comment the learner put on a statement block, as comment lines above its code, indented like
+ * the code ("// turn the light on" in C++, "# turn the light on" in MicroPython).
+ */
+function withBlockComment(block: Blockly.Block, code: string, prefix: string) {
+    if (block.outputConnection || typeof code !== 'string' || !code.trim()) return code;
+    const comment = (block as unknown as { getCommentText?: () => string | null }).getCommentText?.();
+    if (!comment || !comment.trim()) return code;
+    const indent = code.match(/^[ \t]*/)?.[0] ?? '';
+    const lines = comment
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => `${indent}${prefix} ${line}`.trimEnd())
+        .join('\n');
+    return `${lines}\n${code}`;
+}
+
 (arduinoGenerator as any).scrub_ = function (block: Blockly.Block, code: string, opt_thisOnly?: boolean): string {
     const nextBlock = block.nextConnection && block.nextConnection.targetBlock();
     const nextCode = opt_thisOnly ? '' : this.blockToCode(nextBlock);
-    return markBlockCode(this, block, code) + nextCode;
+    return markBlockCode(this, block, withBlockComment(block, code, '//')) + nextCode;
 };
 
 /**
@@ -613,6 +630,12 @@ const NUMBER_LITERAL = /^-?\d+(\.\d+)?$/;
         DIVIDE: '/'
     };
     const op = operatorMap[operator] || '+';
+    if (operator === 'DIVIDE') {
+        // Whole numbers divide to a whole number in C++ (1 / 2 is 0); students expect 0.5, so
+        // the divisor is made a decimal: 2 -> 2.0, anything else is cast to float.
+        const divisor = /^-?\d+$/.test(argument1.trim()) ? `${argument1.trim()}.0` : `(float)(${argument1})`;
+        return [`(${argument0} / ${divisor})`, (arduinoGenerator as any).ORDER_ATOMIC];
+    }
     return [`(${argument0} ${op} ${argument1})`, (arduinoGenerator as any).ORDER_ATOMIC];
 };
 
@@ -758,7 +781,7 @@ function dedentMicroPython(code: string) {
 (micropythonGenerator as any).scrub_ = function (block: Blockly.Block, code: string, opt_thisOnly?: boolean): string {
     const nextBlock = block.nextConnection && block.nextConnection.targetBlock();
     const nextCode = opt_thisOnly ? '' : this.blockToCode(nextBlock);
-    return markBlockCode(this, block, code) + nextCode;
+    return markBlockCode(this, block, withBlockComment(block, code, '#')) + nextCode;
 };
 
 // -- MicroPython Blocks --
@@ -2129,6 +2152,82 @@ const TRAFFIC_LIGHT_STATES: Record<string, [string, string, string]> = {
     OFF: ['LOW', 'LOW', 'LOW'],
 };
 
+// --- Variables and functions (Blockly's built-in Variables and Functions groups) ---
+
+const PROCEDURE_DEFINITION_TYPES = new Set(['procedures_defnoreturn', 'procedures_defreturn']);
+
+/** Blocks whose value has a fractional part, so a variable holding it must be a float in C++. */
+const FLOAT_VALUE_BLOCKS = new Set([
+    'arduino_dht_read', 'arduino_dht_named_temp', 'arduino_dht_named_humidity', 'arduino_dht_named_temp_f',
+    'arduino_bme280_read', 'arduino_bh1750_read', 'math_trig_arduino', 'math_pi_arduino',
+    'math_random_fraction_arduino', 'math_moving_avg_get',
+]);
+
+type ArduinoValueType = 'bool' | 'long' | 'float' | 'String';
+const ARDUINO_TYPE_RANK: Record<ArduinoValueType, number> = { bool: 0, long: 1, float: 2, String: 3 };
+
+/** The C++ type that holds what a value block produces (a guess that errs towards the wider type). */
+function arduinoTypeOfValue(block: Blockly.Block | null): ArduinoValueType {
+    if (!block) return 'long';
+    const check = block.outputConnection?.getCheck() ?? null;
+    if (block.type === 'text' || (check && check.includes('String') && !check.includes('Number'))) return 'String';
+    if (check && check.length === 1 && check[0] === 'Boolean') return 'bool';
+    const inside = [block, ...block.getDescendants(false)];
+    const fractional = inside.some((candidate) =>
+        (candidate.type === 'math_number' && /[.eE]/.test(String(candidate.getFieldValue('NUM')))) ||
+        (candidate.type === 'math_arithmetic' && candidate.getFieldValue('OP') === 'DIVIDE') ||
+        (candidate.type === 'math_single' && candidate.getFieldValue('OP') === 'ROOT') ||
+        FLOAT_VALUE_BLOCKS.has(candidate.type)
+    );
+    return fractional ? 'float' : 'long';
+}
+
+const procedureVariableNames = (block: Blockly.Block): string[] =>
+    ((block as unknown as { getVars?: () => string[] }).getVars?.() ?? []).map(String);
+
+/** True when `name` is a parameter of the function definition this block sits in. */
+function isProcedureParameter(block: Blockly.Block, name: string) {
+    const root = block.getRootBlock();
+    return PROCEDURE_DEFINITION_TYPES.has(root.type) &&
+        procedureVariableNames(root).some((parameter) => sanitizeIdentifier(parameter, 'arg') === name);
+}
+
+/** Every block that stores a value in the variable called `name`. */
+function variableWriters(workspace: Blockly.Workspace, name: string) {
+    return workspace
+        .getAllBlocks(false)
+        .filter((candidate) => (candidate.type === 'variables_set' || candidate.type === 'math_change') && variableFieldName(candidate, 'VAR', 'x') === name);
+}
+
+/** A global C++ variable is declared with the widest type any block stores in it. */
+function declareArduinoVariable(block: Blockly.Block, name: string) {
+    if (isProcedureParameter(block, name)) return;
+    let type: ArduinoValueType | null = null;
+    for (const writer of variableWriters(block.workspace, name)) {
+        const valueType = arduinoTypeOfValue(writer.getInputTargetBlock(writer.type === 'math_change' ? 'DELTA' : 'VALUE'));
+        // A number added to a true/false variable makes it a number.
+        const stored = writer.type === 'math_change' && valueType === 'bool' ? 'long' : valueType;
+        if (!type || ARDUINO_TYPE_RANK[stored] > ARDUINO_TYPE_RANK[type]) type = stored;
+    }
+    const resolved = type ?? 'long';
+    const initial = resolved === 'String' ? '""' : resolved === 'bool' ? 'false' : '0';
+    (arduinoGenerator as any).setups_[`declare_var_${name}`] = `${resolved} ${name} = ${initial};`;
+}
+
+const procedureName = (block: Blockly.Block) => sanitizeIdentifier(block.getFieldValue('NAME') || 'doSomething', 'do');
+const procedureParameters = (block: Blockly.Block) => procedureVariableNames(block).map((name) => sanitizeIdentifier(name, 'arg'));
+
+/** Values passed to a function call, in the order of the function's parameters. */
+function procedureCallArguments(block: Blockly.Block, value: (name: string) => string) {
+    return procedureVariableNames(block).map((_, index) => value(`ARG${index}`));
+}
+
+/** The definition block a call refers to, or null when it was deleted. */
+function procedureDefinitionFor(call: Blockly.Block) {
+    const name = call.getFieldValue('NAME');
+    return call.workspace.getTopBlocks(false).find((candidate) => PROCEDURE_DEFINITION_TYPES.has(candidate.type) && candidate.getFieldValue('NAME') === name) ?? null;
+}
+
 registerOverrideHandlers(ARDUINO, {
     // --- Pins and simple parts ---
     arduino_pin_state(block: Blockly.Block) {
@@ -2311,22 +2410,59 @@ registerOverrideHandlers(ARDUINO, {
     },
 
     // --- Variables (Blockly's built-in Variables category) ---
-    // Each variable is a global `long`, declared the first time a block uses it. A "count with"
-    // loop declares its own local copy, which shadows the global inside the loop.
+    // Each variable is a global, declared the first time a block uses it, with a type that holds
+    // everything stored in it (long, float, String or bool). A "count with" loop declares its own
+    // local copy, and a function's parameters are its own, so neither is declared globally.
     variables_get(block: Blockly.Block) {
         const name = variableFieldName(block, 'VAR', 'x');
-        (arduinoGenerator as any).setups_[`declare_var_${name}`] = `long ${name} = 0;`;
+        declareArduinoVariable(block, name);
         return arduinoAtomic(name);
     },
     variables_set(block: Blockly.Block) {
         const name = variableFieldName(block, 'VAR', 'x');
-        (arduinoGenerator as any).setups_[`declare_var_${name}`] = `long ${name} = 0;`;
+        declareArduinoVariable(block, name);
         return `  ${name} = ${arduinoValue(block, 'VALUE', '0')};\n`;
     },
     math_change(block: Blockly.Block) {
         const name = variableFieldName(block, 'VAR', 'x');
-        (arduinoGenerator as any).setups_[`declare_var_${name}`] = `long ${name} = 0;`;
+        declareArduinoVariable(block, name);
         return `  ${name} += ${arduinoValue(block, 'DELTA', '1')};\n`;
+    },
+
+    // --- Functions (Blockly's built-in Functions category) ---
+    // A definition becomes a C++ function above setup(); its parameters are longs and it returns
+    // the type of the value it gives back. Calls are ordinary statements or values.
+    procedures_defnoreturn(block: Blockly.Block) {
+        const name = procedureName(block);
+        const parameters = procedureParameters(block).map((parameter) => `long ${parameter}`).join(', ');
+        const body = arduinoRootBody(block, 'STACK');
+        (arduinoGenerator as any).setups_[`helper_proc_${name}`] = `void ${name}(${parameters}) {\n${body}}`;
+        return '';
+    },
+    procedures_defreturn(block: Blockly.Block) {
+        const name = procedureName(block);
+        const parameters = procedureParameters(block).map((parameter) => `long ${parameter}`).join(', ');
+        const body = arduinoRootBody(block, 'STACK');
+        const returned = arduinoValue(block, 'RETURN', '0');
+        const type = arduinoTypeOfValue(block.getInputTargetBlock('RETURN'));
+        (arduinoGenerator as any).setups_[`helper_proc_${name}`] = `${type} ${name}(${parameters}) {\n${body}  return ${returned};\n}`;
+        return '';
+    },
+    procedures_ifreturn(block: Blockly.Block) {
+        const condition = arduinoValue(block, 'CONDITION', 'false');
+        const hasValue = (block as unknown as { hasReturnValue_?: boolean }).hasReturnValue_;
+        const returned = hasValue ? ` ${arduinoValue(block, 'VALUE', '0')}` : '';
+        return `  if (${condition}) {\n    return${returned};\n  }\n`;
+    },
+    procedures_callnoreturn(block: Blockly.Block) {
+        if (!procedureDefinitionFor(block)) return '';
+        const args = procedureCallArguments(block, (input) => arduinoValue(block, input, '0'));
+        return `  ${procedureName(block)}(${args.join(', ')});\n`;
+    },
+    procedures_callreturn(block: Blockly.Block) {
+        if (!procedureDefinitionFor(block)) return arduinoAtomic('0');
+        const args = procedureCallArguments(block, (input) => arduinoValue(block, input, '0'));
+        return arduinoAtomic(`${procedureName(block)}(${args.join(', ')})`);
     },
 
     // --- Maths ---
@@ -2426,6 +2562,21 @@ function mpUse(...modules: string[]) {
 
 function mpBranch(block: Blockly.Block, name = 'DO') {
     return (micropythonGenerator as any).statementToCode(block, name) || `${mpIndent()}pass\n`;
+}
+
+/** `def name(parameters):` with a `global` line for the program variables the body changes. */
+function mpProcedureDefinition(block: Blockly.Block, returnLine: string) {
+    const parameters = procedureParameters(block);
+    const changed = new Set<string>();
+    for (const inner of block.getDescendants(false)) {
+        if (inner.type !== 'variables_set' && inner.type !== 'math_change') continue;
+        const name = variableFieldName(inner, 'VAR', 'x');
+        if (!parameters.includes(name)) changed.add(name);
+    }
+    const globals = changed.size > 0 ? `${mpIndent()}global ${[...changed].join(', ')}\n` : '';
+    const body = (micropythonGenerator as any).statementToCode(block, 'STACK') || '';
+    const content = `${globals}${body}${returnLine}` || `${mpIndent()}pass\n`;
+    return `def ${procedureName(block)}(${parameters.join(', ')}):\n${content}`.replace(/\n$/, '');
 }
 
 /** Pin label as an identifier suffix: "2" -> 2, "GP15" -> GP15, "A0" -> A0. */
@@ -2812,20 +2963,48 @@ registerOverrideHandlers(MICROPYTHON, {
     },
 
     // --- Variables (Blockly's built-in Variables category); each starts at 0 in the setup code ---
+    // (A function's parameters are its own, so they are not set up globally.)
     variables_get(block: Blockly.Block) {
         const name = variableFieldName(block, 'VAR', 'x');
-        mpUse()[`var_${name}`] = `${name} = 0`;
+        if (!isProcedureParameter(block, name)) mpUse()[`var_${name}`] = `${name} = 0`;
         return mpAtomic(name);
     },
     variables_set(block: Blockly.Block) {
         const name = variableFieldName(block, 'VAR', 'x');
-        mpUse()[`var_${name}`] = `${name} = 0`;
+        if (!isProcedureParameter(block, name)) mpUse()[`var_${name}`] = `${name} = 0`;
         return `${name} = ${mpValue(block, 'VALUE', '0')}\n`;
     },
     math_change(block: Blockly.Block) {
         const name = variableFieldName(block, 'VAR', 'x');
-        mpUse()[`var_${name}`] = `${name} = 0`;
+        if (!isProcedureParameter(block, name)) mpUse()[`var_${name}`] = `${name} = 0`;
         return `${name} += ${mpValue(block, 'DELTA', '1')}\n`;
+    },
+
+    // --- Functions (Blockly's built-in Functions category) ---
+    // A definition becomes a `def` in the setup code, before anything calls it. Variables it
+    // changes are the program's own, so they are listed as `global`.
+    procedures_defnoreturn(block: Blockly.Block) {
+        mpUse()[`proc_${procedureName(block)}`] = mpProcedureDefinition(block, '');
+        return '';
+    },
+    procedures_defreturn(block: Blockly.Block) {
+        mpUse()[`proc_${procedureName(block)}`] = mpProcedureDefinition(block, `${mpIndent()}return ${mpValue(block, 'RETURN', '0')}\n`);
+        return '';
+    },
+    procedures_ifreturn(block: Blockly.Block) {
+        const condition = mpValue(block, 'CONDITION', 'False');
+        const hasValue = (block as unknown as { hasReturnValue_?: boolean }).hasReturnValue_;
+        return `if ${condition}:\n${mpIndent()}return${hasValue ? ` ${mpValue(block, 'VALUE', 'None')}` : ''}\n`;
+    },
+    procedures_callnoreturn(block: Blockly.Block) {
+        if (!procedureDefinitionFor(block)) return '';
+        const args = procedureCallArguments(block, (input) => mpValue(block, input, 'None'));
+        return `${procedureName(block)}(${args.join(', ')})\n`;
+    },
+    procedures_callreturn(block: Blockly.Block) {
+        if (!procedureDefinitionFor(block)) return mpAtomic('0');
+        const args = procedureCallArguments(block, (input) => mpValue(block, input, 'None'));
+        return mpAtomic(`${procedureName(block)}(${args.join(', ')})`);
     },
 
     // --- Maths ---

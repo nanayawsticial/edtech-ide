@@ -96,6 +96,15 @@ function buildMarkedSource(
     }
   }
 
+  // Function definitions ("to do something") sit on their own; each one adds its function to the
+  // program's global code (C++) or setup code (MicroPython). Built last, so the variables and parts
+  // they use are declared before them.
+  for (const block of workspace.getTopBlocks(true)) {
+    if ((block.type === "procedures_defnoreturn" || block.type === "procedures_defreturn") && block.isEnabled()) {
+      generator.blockToCode?.(block);
+    }
+  }
+
   const setupsDict = generator.setups_ || {};
   const loopEntries: string[] = [];
   const manualSetupCode = setupsDict["__setup_code__"] || setupsDict["manual_setup"] || "";

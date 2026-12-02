@@ -4,6 +4,7 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { AlertCircle, CheckCircle2, Cpu, Download, Info, Loader2, Play, RotateCcw, Square, Zap } from 'lucide-react';
 import { useAvrSimulation } from '@/hooks/useAvrSimulation';
 import { compileToHex } from '@/lib/simulator/compiler';
+import { useBlockTraceStore } from '@/stores/blockTraceStore';
 import { CompileToHexError, extractCompileFeedback } from '@/lib/simulator/compileFeedback';
 import { createSimulationRuntimeState, simulateCircuitTick } from '@/lib/simulator/circuitSimulation';
 import { exportTraceEventsToVcd } from '@/lib/simulator/trace';
@@ -335,7 +336,23 @@ export default function SimulationCanvas({
     reset();
 
     try {
-      const hex = await compileToHex(cppCode, boardName);
+      // A program made from blocks runs with block numbers added, so the running block lights up
+      // (lib/blockly/blockTrace.ts). If that build fails for any reason, the plain program is
+      // built instead, so any errors shown are about the code the learner can see.
+      const trace = useBlockTraceStore.getState();
+      let hex: string | null = null;
+      if (trace.tracedCode && trace.sourceCode?.trim() === cppCode) {
+        try {
+          hex = await compileToHex(trace.tracedCode, boardName);
+          trace.startRun(trace.blockIds);
+        } catch {
+          hex = null;
+        }
+      }
+      if (hex === null) {
+        trace.stopRun();
+        hex = await compileToHex(cppCode, boardName);
+      }
       clearCompileFeedback();
       runHex(hex);
     } catch (buildError) {
