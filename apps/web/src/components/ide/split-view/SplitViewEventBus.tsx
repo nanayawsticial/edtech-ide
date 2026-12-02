@@ -1,6 +1,6 @@
-﻿import React, { createContext, useContext, useState, type ReactNode } from 'react';
+import React, { createContext, useContext, useState, type ReactNode } from 'react';
 import type { BlockTerminalTab } from '../BlockTerminalShell';
-import type { StudioView } from '../TopToolbar';
+import type { StudioView } from '../StudioTopBar';
 import type { CodingMode } from '@/contexts/BoardContext';
 
 type EventPayloads = {

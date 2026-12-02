@@ -35,7 +35,7 @@ import { PartProperties } from './circuit-lab/PartProperties';
 import InteractionManager from './circuit-lab/InteractionManager';
 import { buildSceneGraph, type WireWaypointOverride } from './circuit-lab/sceneModel';
 import type { MountPreviewState } from './circuit-lab/sceneTypes';
-import { useCanvasViewport } from './circuit-lab/useCanvasViewport';
+import { classifyCanvasWheel, useCanvasViewport } from './circuit-lab/useCanvasViewport';
 import { useInteractionManager, type WireConnectionRequest } from './circuit-lab/useInteractionManager';
 import { buildOrthogonalWaypoints, buildWireRoutePoints } from './circuit-lab/wireRouting';
 import { WIRE_COLOR_OPTIONS, chooseNewWireColor, getWireColorName, type WireEndKind } from '@/lib/wiring/wireColors';
@@ -188,7 +188,7 @@ export default function BreadboardCanvas({
   const componentRegistry = useCircuitComponentRegistry();
   const circuitData = useMemo(() => ({ components, nets }), [components, nets]);
 
-  const { transform, isPanning, beginPan, updatePan, endPan, zoomAt, setTransform } = useCanvasViewport(
+  const { transform, isPanning, beginPan, updatePan, endPan, zoomAt, zoomBy, panBy, setTransform } = useCanvasViewport(
     DEFAULT_VIEWPORT
   );
 
@@ -932,6 +932,33 @@ export default function BreadboardCanvas({
     setTransform(DEFAULT_VIEWPORT);
   }, [setTransform]);
 
+  // Wheel over the canvas: pinch or Ctrl + wheel zooms, a mouse wheel zooms, a two-finger swipe
+  // moves the view (classifyCanvasWheel). A native listener, because React's wheel listener can't
+  // stop the browser from zooming the whole page on a pinch.
+  useEffect(() => {
+    const container = canvasContainerRef.current;
+    if (!container) return;
+    const handleWheel = (event: WheelEvent) => {
+      if (!(event.target as Element | null)?.closest('[data-canvas-interaction]')) return;
+      event.preventDefault();
+      const action = classifyCanvasWheel(event);
+      if (action.kind === 'zoom') zoomBy(action.factor, event.clientX, event.clientY, container.getBoundingClientRect());
+      else panBy(action.dx, action.dy);
+    };
+    container.addEventListener('wheel', handleWheel, { passive: false });
+    return () => container.removeEventListener('wheel', handleWheel);
+  }, [panBy, zoomBy]);
+
+  /** The zoom buttons, for laptops without a mouse wheel or pinch. */
+  const zoomFromCenter = useCallback(
+    (factor: number) => {
+      const bounds = canvasContainerRef.current?.getBoundingClientRect();
+      if (!bounds) return;
+      zoomBy(factor, bounds.left + bounds.width / 2, bounds.top + bounds.height / 2, bounds);
+    },
+    [zoomBy]
+  );
+
   const handleZoomFit = useCallback(() => {
     const bounds = canvasContainerRef.current?.getBoundingClientRect();
     if (!bounds || scene.components.length === 0) {
@@ -1529,7 +1556,8 @@ export default function BreadboardCanvas({
             onPointerMove: interaction.handlePointerMove,
             onPointerUp: interaction.handlePointerUp,
             onPointerCancel: interaction.handlePointerCancel,
-            onWheel: interaction.handleWheel,
+            // Handled by the native wheel listener above (pinch, touchpad swipe, mouse wheel).
+            onWheel: () => undefined,
             wireDraft:
               interaction.mode.type === 'DRAWING_WIRE'
                 ? {
@@ -1685,6 +1713,8 @@ export default function BreadboardCanvas({
           onTogglePalette={() => setIsPaletteVisible((current) => !current)}
           onZoomFit={handleZoomFit}
           onResetView={handleResetView}
+          onZoomIn={() => zoomFromCenter(1.2)}
+          onZoomOut={() => zoomFromCenter(1 / 1.2)}
         />
 
         {interaction.mode.type === 'DRAWING_WIRE' && (

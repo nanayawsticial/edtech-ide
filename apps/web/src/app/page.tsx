@@ -65,25 +65,27 @@ export default function WelcomePage() {
             </>
           )
         }
-        contentClassName="pb-20 pt-8 lg:pt-12"
+        showVersion
+        // Fits the window down to 700 px tall (sizes follow the window height); shorter windows scroll.
+        contentClassName="pb-[clamp(0.75rem,2vh,2rem)] pt-[clamp(0.75rem,3vh,3rem)]"
       >
         <motion.div
-          className="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-16"
+          className="mx-auto flex w-full max-w-[1320px] flex-1 flex-col justify-center gap-[clamp(1rem,4vh,4rem)]"
           variants={staggerContainer}
           initial="hidden"
           animate="visible"
         >
-          <motion.section variants={staggerItem} className="flex flex-col items-center gap-8 text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-sky-300/16 bg-sky-400/10 px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.24em] text-sky-200">
+          <motion.section variants={staggerItem} className="flex flex-col items-center gap-[clamp(0.6rem,2.2vh,2rem)] text-center">
+            <div className="inline-flex items-center gap-2 rounded-full border border-sky-300/16 bg-sky-400/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-sky-200 sm:px-4 sm:text-[11px] sm:tracking-[0.2em]">
               <span className="h-2 w-2 rounded-full bg-sky-300/85" />
               Virtual simulator and real hardware
             </div>
 
-            <h1 className="max-w-[14ch] bg-[linear-gradient(135deg,var(--brand-hero-1)_0%,var(--brand-hero-2)_38%,var(--brand-hero-3)_64%,var(--brand-hero-4)_100%)] bg-clip-text text-[3.2rem] font-bold leading-[1.02] tracking-[-0.06em] text-transparent sm:text-[4.4rem] lg:text-[5.5rem]">
+            <h1 className="max-w-[20ch] bg-[linear-gradient(135deg,var(--brand-hero-1)_0%,var(--brand-hero-2)_38%,var(--brand-hero-3)_64%,var(--brand-hero-4)_100%)] bg-clip-text text-[clamp(2rem,min(6vw,7.2vh),5.5rem)] font-bold leading-[1.04] tracking-[-0.05em] text-transparent">
               Build circuits. Learn faster. Upload for real.
             </h1>
 
-            <p className="max-w-[40rem] text-base leading-8 text-white/60 sm:text-lg">
+            <p className="max-w-[40rem] text-[clamp(0.9rem,min(1.6vw,2.3vh),1.125rem)] leading-[1.6] text-white/60">
               Start from the workspace you need right now: Circuit Lab, Blockly, text coding, or a guided lesson path.
             </p>
 
@@ -92,7 +94,7 @@ export default function WelcomePage() {
             </div>
           </motion.section>
 
-          <motion.section className="grid gap-5 lg:grid-cols-3" variants={staggerContainer} initial="hidden" animate="visible">
+          <motion.section className="grid gap-[clamp(0.6rem,2vh,1.25rem)] sm:grid-cols-3" variants={staggerContainer} initial="hidden" animate="visible">
             {platformPanels.map((panel) => (
               <motion.div
                 key={panel.id}
@@ -102,19 +104,20 @@ export default function WelcomePage() {
                 <Link
                   href={panelHref[panel.id]}
                   onClick={() => setProjectId(null)}
-                  className="block overflow-hidden rounded-[28px] border border-white/10 bg-white/[0.03] text-left backdrop-blur-xl transition-all duration-300 hover:-translate-y-1.5 hover:border-white/18 hover:shadow-[0_28px_72px_-40px_rgba(0,0,0,0.88)]"
+                  className="block h-full overflow-hidden rounded-[22px] border border-white/10 bg-white/[0.03] text-left backdrop-blur-xl transition-all duration-300 hover:-translate-y-1.5 hover:border-white/18 hover:shadow-[0_28px_72px_-40px_rgba(0,0,0,0.88)] lg:rounded-[28px]"
                 >
-                <div className="aspect-[16/9] overflow-hidden border-b border-white/8 bg-[color:var(--ui-immersive-to)]">
-                  <img src={panel.image} alt={panel.title} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
+                {/* The picture's height follows the window height; phones show the cards as rows without it. */}
+                <div className="hidden h-[clamp(80px,22vh,300px)] overflow-hidden border-b border-white/8 bg-[color:var(--ui-immersive-to)] sm:block">
+                  <img src={panel.image} alt={panel.title} className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]" />
                 </div>
 
-                <div className="flex items-center gap-3 px-6 py-5">
+                <div className="flex items-center gap-3 px-4 py-3 lg:px-6 lg:py-[clamp(0.75rem,2vh,1.25rem)]">
                   <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] border ${panel.accent}`}>
                     {panel.icon}
                   </span>
-                  <div>
+                  <div className="min-w-0">
                     <h3 className="text-base font-semibold tracking-[-0.03em] text-white">{panel.title}</h3>
-                    <p className="text-sm text-white/50">{panel.description}</p>
+                    <p className="line-clamp-2 text-[13px] leading-5 text-white/50 lg:text-sm">{panel.description}</p>
                   </div>
                   <ArrowRight size={16} className="ml-auto text-white/20 transition-all duration-300 group-hover:translate-x-1 group-hover:text-white/60" />
                 </div>

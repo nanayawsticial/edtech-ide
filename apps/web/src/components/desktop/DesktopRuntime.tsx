@@ -5,6 +5,7 @@ import { Download, X } from 'lucide-react';
 
 import { installDesktopSerial } from '@/lib/desktop/desktopSerial';
 import { desktopErrorMessage, desktopInvoke, isDesktopApp } from '@/lib/desktop/runtime';
+import { installDesktopZoom } from '@/lib/desktop/appZoom';
 
 // Runs when this module loads on the client, before any component effect, so hooks that check
 // `'serial' in navigator` on mount (hooks/web-serial/useSerialTransport.ts) already see it.
@@ -30,6 +31,21 @@ export function DesktopRuntime() {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [state, setState] = useState<'idle' | 'installing' | 'failed'>('idle');
   const [problem, setProblem] = useState<string | null>(null);
+  const [zoomShown, setZoomShown] = useState<number | null>(null);
+
+  // Ctrl + / Ctrl − / Ctrl 0 scale the whole app (lib/desktop/appZoom.ts); the new size shows briefly.
+  useEffect(() => {
+    let hideTimer: number | undefined;
+    const stop = installDesktopZoom((level) => {
+      setZoomShown(level);
+      window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => setZoomShown(null), 1400);
+    });
+    return () => {
+      stop();
+      window.clearTimeout(hideTimer);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isDesktopApp()) return;
@@ -40,7 +56,17 @@ export function DesktopRuntime() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  if (!update) return null;
+  const zoomNotice =
+    zoomShown !== null ? (
+      <div
+        role="status"
+        className="ui-always-dark pointer-events-none fixed bottom-6 left-1/2 z-[90] -translate-x-1/2 rounded-full border border-white/15 bg-[color:var(--ui-popover-bg)]/95 px-4 py-1.5 text-[13px] font-semibold text-white shadow-xl"
+      >
+        Zoom {Math.round(zoomShown * 100)}% · Ctrl 0 to reset
+      </div>
+    ) : null;
+
+  if (!update) return zoomNotice;
 
   const install = () => {
     setState('installing');

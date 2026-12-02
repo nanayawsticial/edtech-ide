@@ -7,7 +7,8 @@ export type EditorReadabilityMode = "auto" | "always";
 
 export const MIN_EDITOR_FONT_SIZE = 10;
 export const DEFAULT_EDITOR_FONT_SIZE = 14;
-export const MAX_EDITOR_FONT_SIZE = 32;
+// Large enough to read code on a projector from the back of a classroom.
+export const MAX_EDITOR_FONT_SIZE = 72;
 
 interface StudioPreferencesState {
   autoSave: boolean;

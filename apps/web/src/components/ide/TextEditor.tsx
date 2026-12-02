@@ -5,7 +5,6 @@ import Editor from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
 import {
   clampEditorFontSize,
-  DEFAULT_EDITOR_FONT_SIZE,
   MAX_EDITOR_FONT_SIZE,
   MIN_EDITOR_FONT_SIZE,
   useStudioPreferences,
@@ -246,26 +245,8 @@ export default function TextEditor({
   } = useStudioPreferences();
   const monacoThemeName = getMonacoThemeName(theme);
 
-  // Ctrl + / Ctrl − / Ctrl 0 change only the code size, never the whole window. Caught on the way
-  // down (capture), so neither the browser's page zoom nor Monaco's own font zoom (which would
-  // leave the size shown in the header wrong) gets the key.
-  const fontSizeRef = useRef(fontSize);
-  fontSizeRef.current = fontSize;
-  useEffect(() => {
-    const handleZoomKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-      let next: number | null = null;
-      if (event.key === '+' || event.key === '=' || event.code === 'NumpadAdd') next = fontSizeRef.current + 1;
-      else if (event.key === '-' || event.key === '_' || event.code === 'NumpadSubtract') next = fontSizeRef.current - 1;
-      else if (event.key === '0' || event.code === 'Numpad0') next = DEFAULT_EDITOR_FONT_SIZE;
-      if (next === null) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setEditorFontSize(clampEditorFontSize(next));
-    };
-    window.addEventListener('keydown', handleZoomKey, { capture: true });
-    return () => window.removeEventListener('keydown', handleZoomKey, { capture: true });
-  }, [setEditorFontSize]);
+  // Ctrl + / Ctrl − / Ctrl 0 scale the whole app (lib/appZoom.ts), like Arduino IDE; the − / +
+  // buttons in the editor's header change only the code size.
 
   const resolvedCompileFeedback = useMemo(
     () => compileFeedback ?? (errorText ? extractCompileFeedback(errorText, errorText) : null),

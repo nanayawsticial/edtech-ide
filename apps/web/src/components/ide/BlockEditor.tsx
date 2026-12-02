@@ -619,8 +619,14 @@ const handleGenerate = useCallback((force = false) => {
 
   const onWorkspaceChange = useCallback(
     (e: Blockly.Events.Abstract) => {
+      // Zooming the canvas would rescale the drawer, so it is set back. Moving the view does not
+      // touch the drawer: re-laying it out on every move made dragging the canvas lag (a few
+      // dozen blocks in the drawer cost a frame each time).
       if (e.type === Blockly.Events.VIEWPORT_CHANGE) {
-        syncFlyoutScale();
+        const viewport = e as Blockly.Events.ViewportChange;
+        if (viewport.oldScale === undefined || viewport.scale !== viewport.oldScale) {
+          syncFlyoutScale();
+        }
       }
 
       if (e.type === Blockly.Events.VAR_CREATE || e.type === Blockly.Events.VAR_RENAME || e.type === Blockly.Events.VAR_DELETE) {
@@ -857,28 +863,8 @@ const handleGenerate = useCallback((force = false) => {
     Blockly.svgResize(workspaceRef.current);
   }, [isLaptopWidth, syncFlyoutScale]);
 
-  // Ctrl + / Ctrl − / Ctrl 0 zoom the blocks (as they size the code in the text editor), never
-  // the whole window.
-  useEffect(() => {
-    const handleZoomKey = (event: KeyboardEvent) => {
-      const workspace = workspaceRef.current;
-      if (!workspace || !(event.ctrlKey || event.metaKey) || event.altKey) return;
-      const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
-      let handled = true;
-      if (event.key === '+' || event.key === '=' || event.code === 'NumpadAdd') workspace.zoomCenter(1);
-      else if (event.key === '-' || event.key === '_' || event.code === 'NumpadSubtract') workspace.zoomCenter(-1);
-      else if (event.key === '0' || event.code === 'Numpad0') {
-        workspace.setScale(1);
-        workspace.scrollCenter();
-      } else handled = false;
-      if (!handled) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    };
-    window.addEventListener('keydown', handleZoomKey, { capture: true });
-    return () => window.removeEventListener('keydown', handleZoomKey, { capture: true });
-  }, []);
+  // Ctrl + / Ctrl − / Ctrl 0 scale the whole app (lib/appZoom.ts). The blocks zoom with the canvas
+  // + / − buttons, a pinch on a touchpad, or Ctrl + mouse wheel over the canvas.
 
   const handleCodePanelResizeStart = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();

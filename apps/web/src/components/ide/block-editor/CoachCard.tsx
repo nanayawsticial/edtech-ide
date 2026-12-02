@@ -38,7 +38,7 @@ export function CoachCard({ isOpen, onOpenChange, milestones, guide, onAction }:
         type="button"
         data-coach-card
         onClick={() => onOpenChange(true)}
-        className="absolute right-3 top-3 z-10 inline-flex h-9 items-center gap-2 rounded-full border border-[rgba(255,255,255,0.12)] bg-[color:var(--coach-from)]/95 px-3 text-xs font-semibold text-[#fff] shadow-[0_16px_32px_-20px_rgba(0,0,0,0.9)] backdrop-blur transition-colors hover:bg-[color:var(--coach-to)]"
+        className="absolute right-3 top-3 z-10 inline-flex h-9 items-center gap-2 rounded-full border border-[rgba(255,255,255,0.12)] bg-[color:var(--coach-from)]/95 px-3 text-xs font-semibold text-[#fff] shadow-[0_16px_32px_-20px_rgba(0,0,0,0.9)] transition-colors hover:bg-[color:var(--coach-to)]"
       >
         <Sparkles size={13} aria-hidden="true" />
         Next step · {doneCount}/{milestones.length}
@@ -50,7 +50,7 @@ export function CoachCard({ isOpen, onOpenChange, milestones, guide, onAction }:
     <aside
       data-coach-card
       aria-label="Next step"
-      className="absolute right-3 top-3 z-10 flex w-[min(280px,calc(100%-1.5rem))] flex-col gap-2 rounded-[16px] border border-[rgba(255,255,255,0.12)] bg-[color:var(--coach-from)]/95 p-3 text-[#fff] shadow-[0_24px_48px_-28px_rgba(0,0,0,0.9)] backdrop-blur"
+      className="absolute right-3 top-3 z-10 flex w-[min(280px,calc(100%-1.5rem))] flex-col gap-2 rounded-[16px] border border-[rgba(255,255,255,0.12)] bg-[color:var(--coach-from)]/95 p-3 text-[#fff] shadow-[0_24px_48px_-28px_rgba(0,0,0,0.9)]"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-violet-200">

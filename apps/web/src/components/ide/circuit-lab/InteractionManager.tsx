@@ -1,13 +1,16 @@
 "use client";
 
 import React from 'react';
-import { LayoutGrid, Maximize, RefreshCcw } from 'lucide-react';
+import { LayoutGrid, Maximize, RefreshCcw, ZoomIn, ZoomOut } from 'lucide-react';
 
 interface InteractionManagerProps {
   showPalette?: boolean;
   onTogglePalette?: () => void;
   onZoomFit?: () => void;
   onResetView?: () => void;
+  /** Zoom buttons, for laptops without a mouse wheel or pinch. */
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
 }
 
 interface ToolbarButtonProps {
@@ -47,9 +50,11 @@ export default function InteractionManager({
   onTogglePalette,
   onZoomFit,
   onResetView,
+  onZoomIn,
+  onZoomOut,
 }: InteractionManagerProps) {
   return (
-    <div className="absolute right-3 top-3 z-50 flex items-center gap-1 rounded-full border border-white/8 bg-[color:var(--cl-panel)]/78 p-1 shadow-[0_22px_44px_-28px_rgba(2,6,23,0.95)] backdrop-blur-xl sm:right-4 sm:top-4 sm:gap-1.5 sm:p-1.5">
+    <div className="absolute right-3 top-3 z-50 flex items-center gap-1 rounded-full border border-white/8 bg-[color:var(--cl-panel)]/95 p-1 shadow-[0_22px_44px_-28px_rgba(2,6,23,0.95)] sm:right-4 sm:top-4 sm:gap-1.5 sm:p-1.5">
       <ToolbarButton
         label={showPalette ? 'Hide parts' : 'Show parts'}
         icon={<LayoutGrid size={15} />}
@@ -57,6 +62,8 @@ export default function InteractionManager({
         onClick={onTogglePalette}
         disabled={!onTogglePalette}
       />
+      {onZoomOut ? <ToolbarButton label="Zoom out" icon={<ZoomOut size={15} />} onClick={onZoomOut} /> : null}
+      {onZoomIn ? <ToolbarButton label="Zoom in" icon={<ZoomIn size={15} />} onClick={onZoomIn} /> : null}
       <ToolbarButton label="Fit" icon={<Maximize size={15} />} onClick={onZoomFit} disabled={!onZoomFit} />
       <ToolbarButton label="Reset" icon={<RefreshCcw size={15} />} onClick={onResetView} disabled={!onResetView} />
     </div>

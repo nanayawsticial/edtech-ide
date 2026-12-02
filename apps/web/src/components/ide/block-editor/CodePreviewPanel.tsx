@@ -88,7 +88,7 @@ export function CodePreviewPanel({
       <div
         className={`flex flex-col ${
           isCompactLayout
-            ? 'absolute inset-y-3 right-3 top-[80px] z-20 overflow-hidden rounded-[24px] border border-[color:var(--blockly-sidebar-border)] bg-[color:var(--blockly-flyout-fill)] shadow-[0_28px_72px_-40px_rgba(0,0,0,0.95)] backdrop-blur'
+            ? 'absolute inset-y-3 right-3 top-[80px] z-20 overflow-hidden rounded-[24px] border border-[color:var(--blockly-sidebar-border)] bg-[color:var(--blockly-flyout-fill)] shadow-[0_28px_72px_-40px_rgba(0,0,0,0.95)]'
             : 'shrink-0 border-l border-[color:var(--blockly-sidebar-border)] bg-[color:var(--blockly-flyout-fill)]'
         }`}
         style={
