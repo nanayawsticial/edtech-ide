@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import type { SerialMessageSink } from './types';
 import type { SerialTransportController } from './useSerialTransport';
 import { chipMatchesFirmware, micropythonFirmwareFor, type MicroPythonFirmware } from '@/lib/serial/micropythonFirmware';
+import { desktopErrorMessage, desktopInvoke, desktopListen, isDesktopApp } from '@/lib/desktop/runtime';
 
 interface UseMicroPythonInstallOptions {
   addMessage: SerialMessageSink;
@@ -18,8 +19,15 @@ const FLASH_BAUD_RATE = 460800;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** A board that sent nothing at all while being restarted: no software can upload to it. */
+const SILENT_BOARD_MESSAGE =
+  'The board sent nothing back, not even its start-up messages. Try another USB cable (some only charge) and another USB port. If it stays silent, the board may be faulty: try another board.';
+
 /** Turns esptool errors into what a learner can do about them. `action` is the button to press again. */
 function explainFlashError(message: string, action: string) {
+  if (/No serial data received/i.test(message)) {
+    return SILENT_BOARD_MESSAGE;
+  }
   if (/Failed to connect|Timeout|timed out|sync|Invalid head of packet|Wrong boot mode/i.test(message)) {
     return `The board did not go into its install mode. Hold down the BOOT button on the board, click ${action} again, and let go of BOOT when the progress starts.`;
   }
@@ -32,9 +40,53 @@ function explainFlashError(message: string, action: string) {
   return `Writing to the board stopped (${message}). Unplug the board, plug it back in and try again.`;
 }
 
+/**
+ * Restart timings tried in turn (browser uploads). Many ESP32 boards' auto-restart circuits only
+ * catch the default timing some of the time; Espressif's esptool needs several tries on them
+ * too. Each round holds the board in reset longer and keeps it in install mode longer while it
+ * starts. Each round makes up to 7 attempts, alternating its two timings.
+ */
+const RESET_ROUNDS: Array<{ hold: number; release: [number, number] }> = [
+  { hold: 100, release: [50, 550] },
+  { hold: 250, release: [100, 900] },
+  { hold: 500, release: [200, 1400] },
+];
+
+type SignalTransport = { setSignals: (dtr: boolean, rts: boolean) => Promise<void> };
+
+/** esptool's classic restart (EN low, then IO0 low while EN rises) with this round's timings. */
+class TimedClassicReset {
+  constructor(
+    private readonly transport: SignalTransport,
+    private readonly hold: number,
+    private readonly release: number,
+  ) {}
+
+  async reset() {
+    await this.transport.setSignals(false, true); // EN low: hold the chip in reset
+    await sleep(this.hold);
+    await this.transport.setSignals(true, false); // IO0 low while EN rises: start in install mode
+    await sleep(this.release);
+    await this.transport.setSignals(false, false);
+  }
+}
+
+type FlashOutcome = { success: boolean; chip: string | null; log: string };
+type FlashProgressEvent = { phase: 'connecting' | 'writing' | 'done'; percent: number };
+
+function bytesToHex(bytes: Uint8Array) {
+  let hex = '';
+  for (let index = 0; index < bytes.length; index += 1) {
+    hex += bytes[index].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
 interface FlashJob {
   image: Uint8Array;
   address: number;
+  /** esptool's name for the chip the image is for (desktop uploads). */
+  esptoolChip: 'esp32' | 'esp8266';
   flashSize: 'keep' | 'detect';
   /** Erase the whole chip first (installing MicroPython); a program upload only rewrites what it needs. */
   eraseAll: boolean;
@@ -56,6 +108,65 @@ interface FlashJob {
 export function useMicroPythonInstall({ addMessage, transport }: UseMicroPythonInstallOptions) {
   const [isInstallingMicroPython, setIsInstalling] = useState(false);
 
+  /**
+   * Desktop app: writes the image with Espressif's esptool from the ESP32 tools pack (esp32_flash
+   * in apps/desktop), which gets boards into install mode reliably. The port must already be
+   * closed. 'unavailable' when not in the desktop app or the tools pack is not installed yet
+   * (e.g. installing MicroPython before any ESP32 C++ compile): the caller then uses esptool-js.
+   */
+  const writeWithDesktopEsptool = useCallback(
+    async (job: FlashJob, port: SerialPort): Promise<'written' | 'failed' | 'unavailable'> => {
+      const path = (port as unknown as { nativePath?: string }).nativePath;
+      if (!isDesktopApp() || !path) return 'unavailable';
+
+      let lastReported = -1;
+      const stopListening = await desktopListen<FlashProgressEvent>('esp32-flash-progress', ({ phase, percent }) => {
+        if (phase === 'connecting') {
+          addMessage('system', 'Restarting the board into install mode...');
+        } else if (phase === 'writing') {
+          const step = Math.floor(percent / 20) * 20;
+          if (step > lastReported) {
+            if (lastReported < 0) {
+              addMessage('system', job.eraseAll ? `Erasing the board and writing ${job.what}...` : `Writing ${job.what}...`);
+            }
+            lastReported = step;
+            addMessage('system', `Writing ${job.what}: ${step}%`);
+          }
+        }
+      });
+      try {
+        const outcome = await desktopInvoke<FlashOutcome>('esp32_flash', {
+          path,
+          imageHex: bytesToHex(job.image),
+          address: job.address,
+          chip: job.esptoolChip,
+          eraseAll: job.eraseAll,
+          flashSize: job.flashSize,
+        });
+        if (outcome.chip) addMessage('system', `Found the chip: ${outcome.chip}.`);
+        if (outcome.success) return 'written';
+
+        const wrongChip = outcome.log.match(/This chip is ([^,\n]+?)(?:,|\s+not\b)/i);
+        if (wrongChip) {
+          addMessage('error', job.wrongChipMessage(wrongChip[1].trim()));
+        } else {
+          addMessage('error', explainFlashError(outcome.log, job.action));
+          const detail = outcome.log.split(/\r?\n/).reverse().find((line) => /error|failed|fatal/i.test(line));
+          if (detail) addMessage('system', `Upload details: ${detail.trim()}`);
+        }
+        return 'failed';
+      } catch (error) {
+        const message = desktopErrorMessage(error, 'The upload could not start.');
+        if (/not installed/i.test(message)) return 'unavailable';
+        addMessage('error', message);
+        return 'failed';
+      } finally {
+        stopListening();
+      }
+    },
+    [addMessage],
+  );
+
   const writeImage = useCallback(async (job: FlashJob): Promise<boolean> => {
     const port = transport.portRef.current;
     if (!port) {
@@ -74,17 +185,68 @@ export function useMicroPythonInstall({ addMessage, transport }: UseMicroPythonI
       await port.close();
       portHandedOver = true;
 
-      const { ESPLoader, Transport } = await import('esptool-js');
-      const espTransport = new Transport(port, false);
-      const loader = new ESPLoader({
-        transport: espTransport,
-        baudrate: FLASH_BAUD_RATE,
-        romBaudrate: MICROPYTHON_BAUD_RATE,
-        terminal: { clean: () => undefined, write: () => undefined, writeLine: () => undefined },
-      });
+      // Desktop app: Espressif's own esptool from the ESP32 tools pack (what the Arduino IDE runs).
+      const desktop = await writeWithDesktopEsptool(job, port);
+      if (desktop !== 'unavailable') {
+        if (desktop === 'written') {
+          await port.open({ baudRate: MICROPYTHON_BAUD_RATE });
+          portHandedOver = false;
+          await transport.resumeDecodedReadPipeline();
+        }
+        return desktop === 'written';
+      }
 
+      const { ESPLoader, Transport } = await import('esptool-js');
       addMessage('system', 'Restarting the board into install mode...');
-      const chip = await loader.main();
+
+      // Up to three rounds of restarts, each with longer timings (RESET_ROUNDS). The board
+      // "talked" if any round saw its start-up messages: then it is not faulty, only hard to restart.
+      let espTransport: InstanceType<typeof Transport> | null = null;
+      let loader: InstanceType<typeof ESPLoader> | null = null;
+      let chip = '';
+      let boardTalked = false;
+      let lastError: unknown = null;
+      for (let round = 0; round < RESET_ROUNDS.length && !chip; round += 1) {
+        const timing = RESET_ROUNDS[round];
+        if (round > 0) {
+          addMessage('system', `The board did not answer yet. Trying again with slower restarts (${round + 1} of ${RESET_ROUNDS.length})...`);
+        }
+        espTransport = new Transport(port, false);
+        loader = new ESPLoader({
+          transport: espTransport,
+          baudrate: FLASH_BAUD_RATE,
+          romBaudrate: MICROPYTHON_BAUD_RATE,
+          debugLogging: true,
+          terminal: {
+            clean: () => undefined,
+            write: () => undefined,
+            // "bootMode:0x13 ..." means the board printed its start-up line after a restart.
+            writeLine: (line: string) => {
+              if (/bootMode:0x/i.test(line)) boardTalked = true;
+            },
+          },
+          resetConstructors: {
+            // esptool-js asks for its two timings (50 and 550 ms); this round's are used instead.
+            // Only reset() is called, so the type is the library's ClassicReset in name only.
+            classicReset: (resetTransport, resetDelay) =>
+              new TimedClassicReset(
+                resetTransport as unknown as SignalTransport,
+                timing.hold,
+                resetDelay > 100 ? timing.release[1] : timing.release[0],
+              ) as unknown as InstanceType<typeof import('esptool-js').ClassicReset>,
+          },
+        });
+        try {
+          chip = await loader.main();
+        } catch (error) {
+          lastError = error;
+          await espTransport.disconnect().catch(() => undefined);
+        }
+      }
+      if (!chip || !loader || !espTransport) {
+        const message = (lastError as Error)?.message || String(lastError);
+        throw new Error(boardTalked || !/Failed to connect/i.test(message) ? message : 'No serial data received');
+      }
       addMessage('system', `Found the chip: ${chip}.`);
       if (!job.chipFits(chip)) {
         await espTransport.disconnect().catch(() => undefined);
@@ -147,7 +309,7 @@ export function useMicroPythonInstall({ addMessage, transport }: UseMicroPythonI
       }
       setIsInstalling(false);
     }
-  }, [addMessage, transport]);
+  }, [addMessage, transport, writeWithDesktopEsptool]);
 
   /** Installs MicroPython (erases the chip and writes the official firmware). */
   const installMicroPython = useCallback(async (board: string): Promise<boolean> => {
@@ -172,6 +334,7 @@ export function useMicroPythonInstall({ addMessage, transport }: UseMicroPythonI
     const written = await writeImage({
       image,
       address: firmware.address,
+      esptoolChip: firmware.chipFamily === 'ESP8266' ? 'esp8266' : 'esp32',
       flashSize: firmware.flashSize,
       eraseAll: true,
       chipFits: (chip) => chipMatchesFirmware(chip, firmware),
@@ -202,6 +365,7 @@ export function useMicroPythonInstall({ addMessage, transport }: UseMicroPythonI
     const written = await writeImage({
       image,
       address,
+      esptoolChip: 'esp32',
       flashSize: 'keep',
       eraseAll: false,
       // The program is built for the original ESP32; the S2, S3, C3 and others need their own build.

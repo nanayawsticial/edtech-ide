@@ -6,6 +6,7 @@
 //   ensure_arduino_core             installs the Arduino AVR tools on first use (offline from the
 //                                   bundled download cache when present)
 //   compile_sketch                  arduino-cli compile -> .hex
+//   esp32_flash                     writes an ESP32 program with the tools pack's esptool
 //   arduino_cli_json                arduino-cli lib list/search/install/uninstall
 //   update_check / update_install   new versions from GitHub Releases (tauri-plugin-updater;
 //                                   endpoint and public key in tauri.conf.json)
@@ -635,6 +636,225 @@ async fn compile_sketch(
 }
 
 // ---------------------------------------------------------------------------------------------
+// ESP32 upload with esptool (the one in the ESP32 tools pack)
+// ---------------------------------------------------------------------------------------------
+//
+// The browser writes ESP32 programs with esptool-js, which restarts the board into its install
+// mode through the serial bridge's DTR/RTS calls. Many ESP32 boards' auto-restart circuits only
+// catch that some of the time; Espressif's own esptool (what the Arduino IDE runs) drives the
+// lines directly and retries, and gets these boards into install mode reliably.
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FlashProgress {
+    /// "connecting", "writing" or "done".
+    phase: String,
+    percent: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FlashOutcome {
+    success: bool,
+    /// The chip esptool found, e.g. "ESP32-D0WD-V3 (revision v3.1)".
+    chip: Option<String>,
+    /// esptool's output, for the error message when it fails.
+    log: String,
+}
+
+/// esptool.exe from the installed ESP32 tools pack (the newest version folder if there are several).
+fn esptool_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let root = esp32_data_dir(app)?
+        .join("packages")
+        .join("esp32")
+        .join("tools")
+        .join("esptool_py");
+    let mut found: Vec<PathBuf> = fs::read_dir(&root)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.path().join("esptool.exe"))
+                .filter(|path| path.exists())
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found
+        .pop()
+        .ok_or_else(|| "The ESP32 tools are not installed yet. Click Verify once to install them, then Upload.".to_string())
+}
+
+fn hex_to_bytes(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() % 2 != 0 {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(hex.get(index..index + 2)?, 16).ok())
+        .collect()
+}
+
+/// The last percentage in a line of esptool output ("Writing at 0x00010000 [===>  ] 25.3% ...").
+fn last_percent(line: &str) -> Option<u32> {
+    let end = line.rfind('%')?;
+    let digits: String = line[..end]
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    digits.parse::<f64>().ok().map(|value| value.clamp(0.0, 100.0) as u32)
+}
+
+/// What to write and how: a program upload keeps the board's flash settings; installing
+/// MicroPython erases the chip and lets esptool detect the flash size.
+#[derive(Clone, Copy)]
+struct FlashJob<'a> {
+    path: &'a str,
+    image_hex: &'a str,
+    address: u32,
+    /// "esp32" or "esp8266": esptool stops before writing if the board has another chip.
+    chip: &'a str,
+    erase_all: bool,
+    /// "keep" or "detect".
+    flash_size: &'a str,
+}
+
+fn flash_blocking(app: &AppHandle, job: &FlashJob) -> Result<FlashOutcome, String> {
+    let FlashJob { path, image_hex, address, chip: chip_name, erase_all, flash_size } = *job;
+    if !matches!(chip_name, "esp32" | "esp8266") || !matches!(flash_size, "keep" | "detect") {
+        return Err("Unsupported board for this upload.".into());
+    }
+    let esptool = esptool_path(app)?;
+    let image = hex_to_bytes(image_hex).ok_or("The compiled program could not be read.")?;
+
+    // esptool must have the port to itself: release it if this app still holds it.
+    {
+        let state = app.state::<SerialState>();
+        let held: Vec<OpenPort> = {
+            let mut ports = lock_ports(&state)?;
+            let ids: Vec<u32> = ports.iter().filter(|(_, open)| open.path == path).map(|(id, _)| *id).collect();
+            ids.into_iter().filter_map(|id| ports.remove(&id)).collect()
+        };
+        for open in held {
+            open.shut();
+        }
+    }
+
+    let file = std::env::temp_dir().join(format!("sticial-esp32-{}.bin", std::process::id()));
+    fs::write(&file, &image).map_err(|error| format!("Could not prepare the upload: {error}"))?;
+
+    let _ = app.emit("esp32-flash-progress", FlashProgress { phase: "connecting".into(), percent: 0 });
+    let mut command = Command::new(&esptool);
+    command
+        .args(["--chip", chip_name, "--port", path, "--baud", "460800"])
+        .args(["--before", "default-reset", "--after", "hard-reset", "--connect-attempts", "10"])
+        .args(["write-flash", "-z", "--flash-mode", "keep", "--flash-freq", "keep", "--flash-size", flash_size]);
+    if erase_all {
+        command.arg("--erase-all");
+    }
+    command
+        .arg(format!("0x{address:x}"))
+        .arg(&file)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Could not start esptool: {error}"))?;
+
+    // stderr on its own thread, so neither pipe can fill up and stall esptool.
+    let stderr_reader = child.stderr.take().map(|mut stderr| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = stderr.read_to_string(&mut text);
+            text
+        })
+    });
+
+    let mut log = String::new();
+    let mut chip = None;
+    let mut last_reported = u32::MAX;
+    if let Some(mut stdout) = child.stdout.take() {
+        let mut buffer = [0u8; 1024];
+        let mut line = String::new();
+        loop {
+            let count = match stdout.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => count,
+            };
+            for ch in String::from_utf8_lossy(&buffer[..count]).chars() {
+                log.push(ch);
+                // Progress lines end in \r (redrawn in place) or \n.
+                if ch != '\r' && ch != '\n' {
+                    line.push(ch);
+                    continue;
+                }
+                let text = line.trim();
+                if chip.is_none() {
+                    if let Some(rest) = text.strip_prefix("Chip type:").or_else(|| text.strip_prefix("Chip is")) {
+                        chip = Some(rest.trim().to_string());
+                    }
+                }
+                if text.contains("Writing at") {
+                    if let Some(percent) = last_percent(text) {
+                        let step = percent / 10 * 10;
+                        if step != last_reported {
+                            last_reported = step;
+                            let _ = app.emit("esp32-flash-progress", FlashProgress { phase: "writing".into(), percent: step });
+                        }
+                    }
+                }
+                line.clear();
+            }
+        }
+    }
+    let status = child.wait().map_err(|error| error.to_string())?;
+    if let Some(reader) = stderr_reader {
+        if let Ok(text) = reader.join() {
+            log.push_str(&text);
+        }
+    }
+    let _ = fs::remove_file(&file);
+    let _ = app.emit("esp32-flash-progress", FlashProgress { phase: "done".into(), percent: 100 });
+    Ok(FlashOutcome { success: status.success(), chip, log })
+}
+
+/// Writes a flash image (as hex) to the ESP32 or ESP8266 on `path`: a compiled program (the merged
+/// image, at 0) or the MicroPython firmware (`erase_all`, `flash_size` "detect").
+#[tauri::command]
+async fn esp32_flash(
+    app: AppHandle,
+    path: String,
+    image_hex: String,
+    address: u32,
+    chip: String,
+    erase_all: bool,
+    flash_size: String,
+) -> Result<FlashOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        flash_blocking(
+            &app,
+            &FlashJob {
+                path: &path,
+                image_hex: &image_hex,
+                address,
+                chip: &chip,
+                erase_all,
+                flash_size: &flash_size,
+            },
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+// ---------------------------------------------------------------------------------------------
 // Projects (one JSON file in the app data folder)
 // ---------------------------------------------------------------------------------------------
 
@@ -954,6 +1174,7 @@ fn main() {
             projects_save,
             ensure_arduino_core,
             compile_sketch,
+            esp32_flash,
             arduino_cli_json,
             serial_list,
             serial_open,

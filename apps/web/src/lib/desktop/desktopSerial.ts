@@ -73,6 +73,11 @@ class DesktopSerialPort extends EventTarget {
     return this.writableStream;
   }
 
+  /** The native port's name (COM40), for tools that open the port themselves (esp32_flash). */
+  get nativePath() {
+    return this.info.path;
+  }
+
   getInfo() {
     return {
       usbVendorId: this.info.usbVendorId ?? undefined,
