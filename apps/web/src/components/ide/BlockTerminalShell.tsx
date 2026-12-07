@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Link2, Radio, TerminalSquare, Zap } from "lucide-react";
@@ -17,6 +17,8 @@ interface BlockTerminalShellProps {
   requestedTab?: BlockTerminalTab;
   onToggleCollapsed: () => void;
   onTabChange?: (tab: BlockTerminalTab) => void;
+  /** The Serial Monitor is in the block editor's right column (BlockSerialMonitor), so no tab here. */
+  hideSerial?: boolean;
 }
 
 const TAB_OPTIONS: Array<{ id: BlockTerminalTab; label: string; icon: React.ReactNode }> = [
@@ -55,19 +57,43 @@ function toneForMessage(type: SerialMessage["type"]) {
   }
 }
 
+/**
+ * The Serial Monitor for blocks projects, in the block editor's right column under the code:
+ * what the board (or the simulator) prints, without the build and connection messages, which stay
+ * in the bottom panel.
+ */
+export function BlockSerialMonitor({ webSerial }: { webSerial: ReturnType<typeof useWebSerial> }) {
+  const serialMessages = useMemo(
+    () => webSerial.messages.filter((message) => getMessageChannel(message) === "serial"),
+    [webSerial.messages]
+  );
+  return (
+    <ConsolePanel
+      webSerial={webSerial}
+      messages={serialMessages}
+      emptyTitle="No serial activity yet"
+      emptyBody="Run the simulation or connect a board. Whatever your program prints with Serial shows up here."
+    />
+  );
+}
+
 export default function BlockTerminalShell({
   webSerial,
   collapsed,
   requestedTab,
   onToggleCollapsed,
   onTabChange,
+  hideSerial = false,
 }: BlockTerminalShellProps) {
-  const [activeTab, setActiveTab] = useState<BlockTerminalTab>(requestedTab ?? "serial");
+  const tabs = hideSerial ? TAB_OPTIONS.filter((tab) => tab.id !== "serial") : TAB_OPTIONS;
+  const fallbackTab: BlockTerminalTab = hideSerial ? "build" : "serial";
+  const pickTab = (tab: BlockTerminalTab | undefined) => (!tab || (hideSerial && tab === "serial") ? fallbackTab : tab);
+  const [activeTab, setActiveTab] = useState<BlockTerminalTab>(pickTab(requestedTab));
 
   useEffect(() => {
     if (!requestedTab) return;
-    setActiveTab(requestedTab);
-  }, [requestedTab]);
+    setActiveTab(hideSerial && requestedTab === "serial" ? "build" : requestedTab);
+  }, [hideSerial, requestedTab]);
 
   const serialMessages = useMemo(
     () => webSerial.messages.filter((message) => getMessageChannel(message) === "serial"),
@@ -138,7 +164,7 @@ export default function BlockTerminalShell({
         ) : null}
         <span className="h-5 w-px shrink-0 bg-[color:var(--ui-border-soft)]" aria-hidden="true" />
         <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Open the terminal on">
-          {TAB_OPTIONS.map((tab) => {
+          {tabs.map((tab) => {
             const unread = Math.max(0, channelCounts[tab.id] - seenCounts[tab.id]);
             return (
               <button
@@ -179,7 +205,7 @@ export default function BlockTerminalShell({
     <section className="ui-foundation-panel flex h-full min-h-0 flex-col overflow-hidden rounded-[24px] shadow-[0_28px_70px_-42px_rgba(0,0,0,0.42)]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[color:var(--ui-border-soft)] px-3 py-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Terminal views">
-          {TAB_OPTIONS.map((tab) => {
+          {tabs.map((tab) => {
             const isActive = activeTab === tab.id;
             const count = channelCounts[tab.id];
             return (

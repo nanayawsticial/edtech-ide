@@ -24,7 +24,7 @@ import { SimulationWarningBar } from '../circuit-lab/SimulationWarningBar';
 import CanvasWorkspace from '../circuit-lab/CanvasWorkspace';
 import BlocklyWorkspace from '../BlocklyWorkspace';
 import TerminalPanel from '../TerminalPanel';
-import BlockTerminalShell from '../BlockTerminalShell';
+import BlockTerminalShell, { BlockSerialMonitor } from '../BlockTerminalShell';
 import FileExplorer from '../FileExplorer';
 import WorkspaceGuidance from '../WorkspaceGuidance';
 import IdeShellFrame from '../IdeShellFrame';
@@ -533,6 +533,8 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
           requestedTab={layout.blockTerminalTab}
           onToggleCollapsed={() => layout.setBottomCollapsed((prev) => !prev)}
           onTabChange={layout.setBlockTerminalTab}
+          // The Serial Monitor is in the block editor's right column, under the code.
+          hideSerial
         />
       </IDEErrorBoundary>
     </IdeBottomDock>
@@ -556,6 +558,8 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
           onSelectCategory={editor.setSelectedBlocklyCategory}
           sourceCode={editor.sourceCode}
           isCompact={layout.isCompact}
+          serialMonitor={<BlockSerialMonitor webSerial={webSerial} />}
+          serialActive={webSerial.isConnected || circuit.isSimulationActive}
         />
       </IDEErrorBoundary>
     </div>

@@ -12,6 +12,7 @@ import {
   Move,
   Redo2,
   Search,
+  TerminalSquare,
   Trash2,
   Undo2,
   Wand2,
@@ -35,6 +36,9 @@ type CanvasToolbarProps = {
   onSavePicture: () => void;
   showCodePanel: boolean;
   onToggleCodePanel: () => void;
+  /** The Serial Monitor under the code; undefined hides the button (no monitor here). */
+  showMonitor?: boolean;
+  onToggleMonitor?: () => void;
   /** A "Find a block" box, where the sidebar's own search box isn't showing. */
   showSearch?: boolean;
   searchQuery?: string;
@@ -65,6 +69,8 @@ export function CanvasToolbar({
   onSavePicture,
   showCodePanel,
   onToggleCodePanel,
+  showMonitor,
+  onToggleMonitor,
   showSearch = false,
   searchQuery = '',
   onSearchChange,
@@ -184,13 +190,25 @@ export function CanvasToolbar({
         <button
           type="button"
           onClick={onToggleCodePanel}
+          aria-pressed={showCodePanel}
           title={showCodePanel ? 'Hide the code' : 'Show the code these blocks make'}
-          className={TOOLBAR_BUTTON_CLASS}
+          className={`${TOOLBAR_BUTTON_CLASS} ${showCodePanel ? 'border-violet-300/40 bg-violet-400/20 text-white' : ''}`}
         >
           <Code2 size={14} />
-          <span className="hidden xl:inline">{showCodePanel ? 'Hide Code' : 'Show Code'}</span>
-          {showCodePanel ? <ChevronRight size={12} /> : <ChevronLeft size={12} />}
+          <span className="hidden xl:inline">Code</span>
         </button>
+        {showMonitor !== undefined ? (
+          <button
+            type="button"
+            onClick={onToggleMonitor}
+            aria-pressed={showMonitor}
+            title={showMonitor ? 'Hide the Serial Monitor' : 'Show the Serial Monitor: what the board prints'}
+            className={`${TOOLBAR_BUTTON_CLASS} ${showMonitor ? 'border-violet-300/40 bg-violet-400/20 text-white' : ''}`}
+          >
+            <TerminalSquare size={14} />
+            <span className="hidden xl:inline">Monitor</span>
+          </button>
+        ) : null}
       </div>
     </div>
   );

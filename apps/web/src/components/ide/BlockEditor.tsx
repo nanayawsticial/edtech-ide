@@ -69,6 +69,7 @@ import { CategoryManagerDialog } from './block-editor/CategoryManagerDialog';
 import { CategorySidebar } from './block-editor/CategorySidebar';
 import { CoachCard } from './block-editor/CoachCard';
 import { CodePreviewPanel } from './block-editor/CodePreviewPanel';
+import { BlockSideColumn } from './block-editor/BlockSideColumn';
 import { getDisplayStarters } from './block-editor/displayStarters';
 import { getCoachMilestones, getLearningGuide, type LearningGuideActionId } from './block-editor/learningGuide';
 
@@ -82,7 +83,14 @@ export default function BlockEditor({
   onSelectCategory,
   sourceCode,
   isCompactLayout = false,
+  serialMonitor,
+  serialActive = false,
 }: {
+  /** The Serial Monitor, shown under the code in the right column. */
+  serialMonitor?: React.ReactNode;
+  /** A board is connected or a simulation is running: the monitor opens, so output is not missed. */
+  serialActive?: boolean;
+
   onCodeChange: (code: string) => void;
 
   onXmlChange?: (xml: string) => void;
@@ -199,6 +207,19 @@ export default function BlockEditor({
   // closes it themselves (that choice is remembered).
   const hasChosenCodePanel = useBlocklyStore((state) => state.hasChosenCodePanel);
   const effectiveShowCodePanel = hasChosenCodePanel ? showCodePanel : hostWidth >= BLOCKLY_CODE_PANEL_AUTO_WIDTH;
+  // The Serial Monitor under the code. It opens by itself when a board connects or a simulation
+  // starts (each time it begins, not while it lasts, so closing it is respected).
+  const showMonitorPanel = useBlocklyStore((state) => state.showMonitorPanel);
+  const setShowMonitorPanel = useBlocklyStore((state) => state.setShowMonitorPanel);
+  const monitorSplit = useBlocklyStore((state) => state.monitorSplit);
+  const setMonitorSplit = useBlocklyStore((state) => state.setMonitorSplit);
+  const isMonitorOpen = Boolean(serialMonitor) && showMonitorPanel;
+  const wasSerialActiveRef = useRef(serialActive);
+  useEffect(() => {
+    if (serialActive && !wasSerialActiveRef.current) setShowMonitorPanel(true);
+    wasSerialActiveRef.current = serialActive;
+  }, [serialActive, setShowMonitorPanel]);
+
   const toggleCodePanel = useCallback(
     (next?: boolean) => setShowCodePanel(next ?? !effectiveShowCodePanel),
     [effectiveShowCodePanel, setShowCodePanel]
@@ -1292,6 +1313,8 @@ const handleGenerate = useCallback((force = false) => {
             onSavePicture={handleSavePicture}
             showCodePanel={effectiveShowCodePanel}
             onToggleCodePanel={() => toggleCodePanel()}
+            showMonitor={serialMonitor ? isMonitorOpen : undefined}
+            onToggleMonitor={() => setShowMonitorPanel((open) => !open)}
             // The sidebar has its own search box; the icon column and the compact layout don't.
             showSearch={isRail || isCompactLayout}
             searchQuery={categoryQuery}
@@ -1314,19 +1337,30 @@ const handleGenerate = useCallback((force = false) => {
           </div>
         </div>
 
-        {effectiveShowCodePanel ? (
-          <CodePreviewPanel
+        {/* Right column: the code on top, the Serial Monitor under it (each can be closed). */}
+        {effectiveShowCodePanel || isMonitorOpen ? (
+          <BlockSideColumn
             isCompactLayout={isCompactLayout}
-            fontSize={codePreviewFontSize}
             width={codePanelWidth}
             isResizing={isCodePanelResizing}
             onResizeStart={handleCodePanelResizeStart}
-            warning={previewWarning}
-            code={generatedPreviewCode}
-            onClose={() => toggleCodePanel(false)}
-            highlightedRanges={highlightedCodeRanges}
-            mappedLines={mappedCodeLines}
-            onLineClick={handleCodeLineClick}
+            code={
+              effectiveShowCodePanel ? (
+                <CodePreviewPanel
+                  fontSize={codePreviewFontSize}
+                  warning={previewWarning}
+                  code={generatedPreviewCode}
+                  onClose={() => toggleCodePanel(false)}
+                  highlightedRanges={highlightedCodeRanges}
+                  mappedLines={mappedCodeLines}
+                  onLineClick={handleCodeLineClick}
+                />
+              ) : null
+            }
+            monitor={isMonitorOpen ? serialMonitor : null}
+            onCloseMonitor={() => setShowMonitorPanel(false)}
+            split={monitorSplit}
+            onSplitChange={setMonitorSplit}
           />
         ) : null}
       </div>
