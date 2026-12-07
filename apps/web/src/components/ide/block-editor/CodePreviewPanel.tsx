@@ -1,19 +1,14 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef } from 'react';
-import { AlertCircle, ChevronRight, Code2 } from 'lucide-react';
+import { AlertCircle, Code2, X } from 'lucide-react';
 
 import type { CodeLineRange } from '@/lib/blockly/codeLineMap';
 
-import { BLOCKLY_CODE_PANEL_COMPACT_MAX_WIDTH } from './config';
 
 type CodePreviewPanelProps = {
-  isCompactLayout: boolean;
   /** Code text size in px (follows the text editor's code size). */
   fontSize?: number;
-  width: number;
-  isResizing: boolean;
-  onResizeStart: (event: React.PointerEvent<HTMLDivElement>) => void;
   warning: string | null;
   code: string;
   onClose: () => void;
@@ -32,15 +27,11 @@ function describeRanges(ranges: CodeLineRange[]) {
 }
 
 /**
- * "Generated code" panel beside the canvas, with a drag handle to resize it on wide layouts.
- * Selecting a block highlights the lines it produced; clicking a line selects its block.
+ * "Generated code", the top of the block editor's right column (BlockSideColumn). Selecting a
+ * block highlights the lines it produced; clicking a line selects its block.
  */
 export function CodePreviewPanel({
-  isCompactLayout,
   fontSize = 12,
-  width,
-  isResizing,
-  onResizeStart,
   warning,
   code,
   onClose,
@@ -71,36 +62,8 @@ export function CodePreviewPanel({
 
   return (
     <>
-      {!isCompactLayout ? (
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize generated code panel"
-          onPointerDown={onResizeStart}
-          className="group relative w-3 shrink-0 cursor-col-resize touch-none bg-transparent"
-        >
-          <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/8 transition-colors group-hover:bg-violet-300/45" />
-          <div
-            className={`absolute inset-y-0 left-1/2 w-[3px] -translate-x-1/2 rounded-full transition-colors ${isResizing ? 'bg-violet-300/60' : 'bg-transparent'}`}
-          />
-        </div>
-      ) : null}
-      <div
-        className={`flex flex-col ${
-          isCompactLayout
-            ? 'absolute inset-y-3 right-3 top-[80px] z-20 overflow-hidden rounded-[24px] border border-[color:var(--blockly-sidebar-border)] bg-[color:var(--blockly-flyout-fill)] shadow-[0_28px_72px_-40px_rgba(0,0,0,0.95)]'
-            : 'shrink-0 border-l border-[color:var(--blockly-sidebar-border)] bg-[color:var(--blockly-flyout-fill)]'
-        }`}
-        style={
-          isCompactLayout
-            ? {
-                width: `min(${Math.min(width, BLOCKLY_CODE_PANEL_COMPACT_MAX_WIDTH)}px, calc(100% - 1.5rem))`,
-                maxWidth: `${BLOCKLY_CODE_PANEL_COMPACT_MAX_WIDTH}px`,
-              }
-            : { width: `${width}px` }
-        }
-      >
-        <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5">
           <div className="min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[color:var(--blockly-sidebar-kicker)]">Generated code</p>
             <p className="mt-0.5 truncate text-xs text-[color:var(--blockly-sidebar-text-soft)]" aria-live="polite">
@@ -113,7 +76,7 @@ export function CodePreviewPanel({
             aria-label="Hide code preview"
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-[color:var(--blockly-sidebar-border)] bg-[color:var(--blockly-sidebar-input-bg)] text-[color:var(--blockly-sidebar-text-soft)] transition-all hover:border-[color:var(--blockly-sidebar-border-strong)] hover:bg-[color:var(--blockly-sidebar-card-strong)] hover:text-[color:var(--blockly-sidebar-text)]"
           >
-            <ChevronRight size={14} />
+            <X size={13} />
           </button>
         </div>
         {warning ? (

@@ -15,6 +15,10 @@ interface BlocklyStoreState {
   /** False until the learner opens or closes the code panel; until then its width decides. */
   hasChosenCodePanel: boolean;
   codePanelWidth: number;
+  /** The Serial Monitor under the code, in the block editor's right column. */
+  showMonitorPanel: boolean;
+  /** Share of the right column's height the code takes when the monitor is open too (0.2-0.8). */
+  monitorSplit: number;
   isCodePanelResizing: boolean;
   generatedPreviewCode: string;
   previewWarning: string | null;
@@ -31,6 +35,8 @@ interface BlocklyStoreActions {
   setSelectedCategoryName: (category: string) => void;
   setShowCodePanel: (value: boolean | ((current: boolean) => boolean)) => void;
   setCodePanelWidth: (width: number) => void;
+  setShowMonitorPanel: (value: boolean | ((current: boolean) => boolean)) => void;
+  setMonitorSplit: (split: number) => void;
   setIsCodePanelResizing: (value: boolean) => void;
   setGeneratedPreviewCode: (code: string | ((current: string) => string)) => void;
   setPreviewWarning: (warning: string | null | ((current: string | null) => string | null)) => void;
@@ -67,6 +73,8 @@ const initialState: BlocklyStoreState = {
   showCodePanel: true,
   hasChosenCodePanel: false,
   codePanelWidth: BLOCKLY_CODE_PANEL_DEFAULT_WIDTH,
+  showMonitorPanel: false,
+  monitorSplit: 0.5,
   isCodePanelResizing: false,
   generatedPreviewCode: "",
   previewWarning: null,
@@ -97,6 +105,18 @@ export const useBlocklyStore = create<BlocklyStore>()(
         set((state) => {
           const next = clampCodePanelWidth(width);
           return state.codePanelWidth === next ? state : { codePanelWidth: next };
+        }),
+
+      setShowMonitorPanel: (value) =>
+        set((state) => {
+          const next = typeof value === "function" ? value(state.showMonitorPanel) : value;
+          return state.showMonitorPanel === next ? state : { showMonitorPanel: next };
+        }),
+
+      setMonitorSplit: (split) =>
+        set((state) => {
+          const next = Math.min(0.8, Math.max(0.2, split));
+          return state.monitorSplit === next ? state : { monitorSplit: next };
         }),
 
       setIsCodePanelResizing: (value) =>
@@ -156,6 +176,8 @@ export const useBlocklyStore = create<BlocklyStore>()(
         showCodePanel: state.showCodePanel,
         hasChosenCodePanel: state.hasChosenCodePanel,
         codePanelWidth: state.codePanelWidth,
+        showMonitorPanel: state.showMonitorPanel,
+        monitorSplit: state.monitorSplit,
         hiddenCategoryIds: state.hiddenCategoryIds,
         selectedCategoryName: state.selectedCategoryName,
         toolboxLearningLevel: state.toolboxLearningLevel,
