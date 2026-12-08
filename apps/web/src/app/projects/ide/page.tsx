@@ -28,7 +28,7 @@ function LoadingWorkspaceCard({ title, description }: { title: string; descripti
 export default function Workspace() {
     const router = useRouter();
     const { codingMode, currentBoard, environment, pendingProjectIntent, clearPendingProjectIntent, hasHydrated } = useBoard();
-    const { projectId, setProjectName } = useProject();
+    const { projectId, setProjectName, workspaceKey } = useProject();
     const initRef = useRef(false);
 
     useEffect(() => {
@@ -90,7 +90,7 @@ export default function Workspace() {
         <MainLayout>
             <div className={environment === 'virtual' ? 'circuit-lab-page relative flex h-full min-h-0 flex-col' : 'ui-foundation-shell relative flex h-full min-h-0 flex-col'}>
                 <div className="min-h-0 flex-1">
-                    <SplitView />
+                    <SplitView key={workspaceKey} />
                 </div>
                 <LessonPanel />
                 <LiveInputsPanel />

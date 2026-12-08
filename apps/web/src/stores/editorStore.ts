@@ -68,7 +68,7 @@ function buildDefaultCode(language: string, defaultCode?: string) {
   return "void setup() {\n  // put your setup code here, to run once:\n\n}\n\nvoid loop() {\n  // put your main code here, to run repeatedly:\n\n}\n";
 }
 
-function buildStarterFiles(sourceFileName: string, language: string, defaultCode?: string) {
+export function buildStarterFiles(sourceFileName: string, language: string, defaultCode?: string) {
   const sourceId = `offline-src-${Date.now()}`;
   const blocklyId = `offline-blockly-${Date.now() + 1}`;
 
