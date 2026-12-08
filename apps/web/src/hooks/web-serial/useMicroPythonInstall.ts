@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import type { SerialMessageSink } from './types';
 import type { SerialTransportController } from './useSerialTransport';
-import { chipMatchesFirmware, micropythonFirmwareFor, type MicroPythonFirmware } from '@/lib/serial/micropythonFirmware';
+import { chipMatchesFirmware, espFirmwareFor, type EspFirmware } from '@/lib/serial/micropythonFirmware';
 import { desktopErrorMessage, desktopInvoke, desktopListen, isDesktopApp } from '@/lib/desktop/runtime';
 
 interface UseMicroPythonInstallOptions {
@@ -313,7 +313,7 @@ export function useMicroPythonInstall({ addMessage, transport }: UseMicroPythonI
 
   /** Installs MicroPython (erases the chip and writes the official firmware). */
   const installMicroPython = useCallback(async (board: string): Promise<boolean> => {
-    const firmware: MicroPythonFirmware | null = micropythonFirmwareFor(board);
+    const firmware: EspFirmware | null = espFirmwareFor(board);
     if (!firmware) {
       addMessage('error', `The app cannot install MicroPython on the ${board} yet.`);
       return false;

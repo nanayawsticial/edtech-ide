@@ -9,8 +9,13 @@ import { encodeUtf8AsHex } from './helpers';
 import { micropythonBoardMatches, type UsbBoardDescription } from '@/lib/serial/boardIdentity';
 import type { useWebSerial } from '@/hooks/useWebSerial';
 import { MICROPYTHON_BAUD_RATE } from '@/hooks/web-serial/useMicroPythonInstall';
-import { micropythonFirmwareFor } from '@/lib/serial/micropythonFirmware';
-import { desktopListen } from '@/lib/desktop/runtime';
+import { micropythonFirmwareFor, picoFirmwareFor } from '@/lib/serial/micropythonFirmware';
+import { desktopListen, isDesktopApp } from '@/lib/desktop/runtime';
+import { setPortPickerBoard } from '@/lib/desktop/desktopSerial';
+import { findPicoDrives, picoSerialPortPresent } from '@/lib/serial/picoInstall';
+import { usePicoInstallStore } from '@/stores/picoInstallStore';
+import type { ConnectResult } from '@/hooks/web-serial/useSerialTransport';
+import PicoInstallDialog from '../PicoInstallDialog';
 
 /** Said before an ESP32 (C++) compile: the very first one installs the ESP32 tools. */
 const ESP32_FIRST_COMPILE_NOTE =
@@ -35,6 +40,9 @@ interface CompileControllerValue {
   supportsDeviceFiles: boolean;
   supportsSimulation: boolean;
   boardSupportNote?: string;
+  /** Connects and checks the board, as Connect does (the Pico install dialog uses it). */
+  connectForInstall: () => Promise<boolean>;
+  currentBoard: string;
 }
 
 const CompileControllerContext = createContext<CompileControllerValue | null>(null);
@@ -126,14 +134,34 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
    * chip, such as the ESP32 DevKit's CP2102, answers nothing at the terminal's 9600), and an ESP
    * board is restarted through its reset lines so it is not left held in reset or in install mode.
    */
-  const connectBoard = useCallback(async () => {
+  const connectBoard = useCallback(async (): Promise<ConnectResult> => {
+    const isPico = Boolean(picoFirmwareFor(currentBoard));
+    // Desktop app: a Pico waiting in install mode is a drive, not a port. Offer to install
+    // MicroPython straight away instead of showing a port list it can never be in.
+    if (isPico && isDesktopApp() && !(await picoSerialPortPresent()) && (await findPicoDrives()).length > 0) {
+      webSerial.addMessage('system', 'Your Pico is in install mode: it needs MicroPython before it can connect.');
+      usePicoInstallStore.getState().openDialog('install-mode');
+      return { connected: false, problem: 'The Pico needs MicroPython first.', installMode: true };
+    }
+    setPortPickerBoard(currentBoard, boardConfig?.family ?? null);
     // ESP boards talk at 115200 (MicroPython, and the usual Serial.begin in an ESP32 sketch).
     const connection = await webSerial.connect(boardConfig?.family === 'esp' ? MICROPYTHON_BAUD_RATE : undefined);
     if (connection.connected && boardConfig?.family === 'esp') {
       await webSerial.restartEspBoard();
     }
+    if (!connection.connected && isPico && (connection.installMode || connection.cancelled)) {
+      usePicoInstallStore.getState().openDialog(connection.installMode ? 'install-mode' : 'not-listed');
+    }
     return connection;
-  }, [boardConfig?.family, webSerial]);
+  }, [boardConfig?.family, currentBoard, webSerial]);
+
+  /** For the Pico install dialog: connects and checks the board, as Connect does. */
+  const connectForInstall = useCallback(async () => {
+    const connection = await connectBoard();
+    if (!connection.connected) return false;
+    await checkConnectedBoard(connection.board);
+    return true;
+  }, [checkConnectedBoard, connectBoard]);
 
   const buildArduinoCompilePayload = useCallback(
     () => ({
@@ -200,7 +228,18 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     }
 
     // This stops a running program, which saving files does anyway, and makes sure of the board.
-    const machine = (await webSerial.runMicroPythonCommand('import os\nprint(os.uname().machine)', 6000)).trim();
+    // A busy main.py can miss the first Ctrl-C, so ask twice before giving up.
+    const askMachine = () => webSerial.runMicroPythonCommand('import os\nprint(os.uname().machine)', 5000);
+    let machine: string;
+    try {
+      machine = (await askMachine()).trim();
+    } catch (error) {
+      if (!/did not answer/i.test((error as Error).message)) throw error;
+      webSerial.addMessage('system', 'The board did not answer yet. Stopping its program and trying again...');
+      await webSerial.writeBytes(new Uint8Array([3, 3, 3]));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      machine = (await askMachine()).trim();
+    }
     if (machine) {
       webSerial.nameConnectedBoard(machine.replace(/ with .*$/, ''));
       if (micropythonBoardMatches(machine, currentBoard) === false) {
@@ -270,7 +309,9 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
         await syncMicroPythonProjectToDevice();
       } catch (error) {
         webSerial.addMessage('error', `Upload failed: ${(error as Error).message}`);
-        if (micropythonFirmwareFor(currentBoard) && /did not answer/i.test((error as Error).message)) {
+        if (picoFirmwareFor(currentBoard) && /did not answer/i.test((error as Error).message)) {
+          usePicoInstallStore.getState().openDialog('no-answer');
+        } else if (micropythonFirmwareFor(currentBoard) && /did not answer/i.test((error as Error).message)) {
           webSerial.addMessage(
             'system',
             `A new ${currentBoard} usually has no MicroPython on it yet. Click Install MicroPython (in the Device panel on the right, or the Connection tab under the blocks), once per board, then Upload again.`,
@@ -356,6 +397,11 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
   }, [checkConnectedBoard, connectBoard, openBlockTerminalTab, webSerial]);
 
   const handleInstallMicroPython = useCallback(async () => {
+    if (picoFirmwareFor(currentBoard)) {
+      // A Pico installs from its USB drive, step by step in a dialog (PicoInstallDialog).
+      usePicoInstallStore.getState().openDialog('manual');
+      return;
+    }
     openBlockTerminalTab('build');
     if (!webSerial.isConnected) {
       webSerial.addMessage('system', 'Connecting to your board. If a list of ports opens, choose it there (often "CP2102" or "USB-SERIAL CH340").');
@@ -462,14 +508,21 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
       supportsDeviceFiles,
       supportsSimulation,
       boardSupportNote,
+      connectForInstall,
+      currentBoard,
     }),
-    [boardSupportNote, isCompiling, supportsDeviceFiles, supportsSimulation],
+    [boardSupportNote, connectForInstall, currentBoard, isCompiling, supportsDeviceFiles, supportsSimulation],
   );
 }
 
 export function CompileController({ children, webSerial }: { children: ReactNode; webSerial: WebSerialController }) {
   const value = useCompileFlow(webSerial);
-  return <CompileControllerContext.Provider value={value}>{children}</CompileControllerContext.Provider>;
+  return (
+    <CompileControllerContext.Provider value={value}>
+      {children}
+      <PicoInstallDialog webSerial={webSerial} board={value.currentBoard} onConnect={value.connectForInstall} />
+    </CompileControllerContext.Provider>
+  );
 }
 
 export function useCompileController() {

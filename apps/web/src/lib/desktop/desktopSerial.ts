@@ -93,6 +93,10 @@ class DesktopSerialPort extends EventTarget {
       const id = await desktopInvoke<number>('serial_open', { path: this.info.path, baudRate: options.baudRate });
       this.portId = id;
       openPorts.set(id, this);
+      // MicroPython on a Pico only talks once the computer says it is listening (DTR), as Chrome does.
+      if (this.info.usbVendorId === 0x2e8a) {
+        await desktopInvoke<void>('serial_set_signals', { id, dtr: true, rts: null }).catch(() => undefined);
+      }
     } catch (error) {
       throw new DOMException(desktopErrorMessage(error, `Could not open ${this.info.path}.`), 'NetworkError');
     }
@@ -161,7 +165,8 @@ class DesktopSerialPort extends EventTarget {
 class DesktopSerial extends EventTarget {
   async requestPort(options?: { filters?: Array<{ usbVendorId?: number }> }) {
     // With filters (as the app passes them), boards come first and other ports wait behind a button.
-    const info = await choosePort(Boolean(options?.filters?.length));
+    const boardsFirst = Boolean(options?.filters?.length);
+    const info = (boardsFirst ? await onlyBoardPort() : null) ?? (await choosePort(boardsFirst));
     return new DesktopSerialPort(info, () => this.dispatchEvent(new Event('disconnect')));
   }
 
@@ -173,21 +178,66 @@ class DesktopSerial extends EventTarget {
 
 // --- Port picker ----------------------------------------------------------------------------
 
+/** The board the project is for, so the picker can say where to look for it. */
+let pickerBoard: { name: string; family: string | null } | null = null;
+
+/** Tells the port picker which board the learner is connecting (its help depends on it). */
+export function setPortPickerBoard(name: string, family: string | null) {
+  pickerBoard = { name, family };
+}
+
+type Uf2DriveInfo = { path: string; model: string; boardId: string };
+
+/** The one board plugged in, when there is exactly one (and no Pico waiting in install mode). */
+async function onlyBoardPort(): Promise<NativePortInfo | null> {
+  try {
+    const [ports, drives] = await Promise.all([
+      desktopInvoke<NativePortInfo[]>('serial_list'),
+      desktopInvoke<Uf2DriveInfo[]>('uf2_drives').catch(() => [] as Uf2DriveInfo[]),
+    ]);
+    const boards = ports.filter((port) => isBoardUsbVendor(port.usbVendorId));
+    return boards.length === 1 && drives.length === 0 ? boards[0] : null;
+  } catch {
+    return null;
+  }
+}
+
+function boardHelp(): string {
+  switch (pickerBoard?.family) {
+    case 'raspberry':
+      return 'A Pico shows up as "USB Serial Device". A new Pico is not listed until it has MicroPython: hold its BOOTSEL button while you plug it in, and the app installs MicroPython for you.';
+    case 'esp':
+      return 'An ESP32 usually shows up as "CP210x" or "USB-SERIAL CH340". If it is not listed, try another USB cable: some cables only charge.';
+    case 'arduino':
+      return 'An Uno shows up as "Arduino Uno" or, for many copies, "USB-SERIAL CH340". If it is not listed, try another USB cable: some cables only charge.';
+    default:
+      return 'If your board is not listed, try another USB cable: some cables only charge.';
+  }
+}
+
 const PICKER_STYLES = `
 .sticial-port-picker{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(15,10,35,.55);font-family:inherit}
-.sticial-port-picker__card{width:min(420px,calc(100% - 32px));border-radius:18px;background:#fff;color:#1e1638;box-shadow:0 30px 80px -30px rgba(0,0,0,.6);padding:20px}
+.sticial-port-picker__card{width:min(440px,calc(100% - 32px));border-radius:18px;background:#fff;color:#1e1638;box-shadow:0 30px 80px -30px rgba(0,0,0,.6);padding:20px}
 .sticial-port-picker h2{margin:0;font-size:17px;font-weight:700}
 .sticial-port-picker p{margin:6px 0 14px;font-size:13px;line-height:1.5;color:#5b5275}
-.sticial-port-picker ul{list-style:none;margin:0 0 14px;padding:0;display:flex;flex-direction:column;gap:8px;max-height:260px;overflow:auto}
+.sticial-port-picker ul{list-style:none;margin:0 0 14px;padding:0;display:flex;flex-direction:column;gap:8px;max-height:300px;overflow:auto}
 .sticial-port-picker__port{width:100%;text-align:left;border:1px solid #ddd6f3;border-radius:12px;background:#faf8ff;padding:10px 12px;cursor:pointer;font:inherit;color:inherit}
 .sticial-port-picker__port:hover,.sticial-port-picker__port:focus-visible{border-color:#7641ea;background:#f1ebff;outline:none}
 .sticial-port-picker__port strong{display:block;font-size:14px}
 .sticial-port-picker__port span{display:block;font-size:12px;color:#5b5275;margin-top:2px}
-.sticial-port-picker__empty{font-size:13px;color:#5b5275;border:1px dashed #ddd6f3;border-radius:12px;padding:12px}
+.sticial-port-picker__port--install{border-color:#f0b35a;background:#fff8ec}
+.sticial-port-picker__empty{font-size:13px;line-height:1.5;color:#5b5275;border:1px dashed #ddd6f3;border-radius:12px;padding:12px}
+.sticial-port-picker__warning{font-size:13px;line-height:1.5;color:#7a4a00;border:1px solid #f0b35a;background:#fff8ec;border-radius:12px;padding:12px}
+.sticial-port-picker__help{margin:0 0 14px!important;font-size:12px!important}
 .sticial-port-picker__actions{display:flex;justify-content:flex-end;gap:8px}
 .sticial-port-picker__actions button{border-radius:10px;padding:8px 14px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;border:1px solid #ddd6f3;background:#fff;color:#1e1638}
 .sticial-port-picker__actions button:focus-visible{outline:2px solid #7641ea;outline-offset:2px}
 `;
+
+/** Rejects with this when the learner picks a Pico in install mode: it needs MicroPython first. */
+function installModeError(drive: Uf2DriveInfo) {
+  return new DOMException(`The Pico on drive ${drive.path} is in install mode.`, 'InstallModeError');
+}
 
 function choosePort(boardsFirst: boolean): Promise<NativePortInfo> {
   let showOtherPorts = !boardsFirst;
@@ -199,21 +249,29 @@ function choosePort(boardsFirst: boolean): Promise<NativePortInfo> {
       <style>${PICKER_STYLES}</style>
       <div class="sticial-port-picker__card" role="dialog" aria-modal="true" aria-labelledby="sticial-port-picker-title">
         <h2 id="sticial-port-picker-title">Choose your board</h2>
-        <p>Plug the board into this computer with a USB cable, then pick its port.</p>
+        <p>Plug the board into this computer with a USB cable, then pick its port. The list updates by itself.</p>
         <ul aria-live="polite"></ul>
+        <p class="sticial-port-picker__help"></p>
         <div class="sticial-port-picker__actions">
           <button type="button" data-action="refresh">Refresh</button>
           <button type="button" data-action="cancel">Cancel</button>
         </div>
       </div>`;
     const list = overlay.querySelector('ul')!;
+    (overlay.querySelector('.sticial-port-picker__help') as HTMLElement).textContent = boardHelp();
+    let lastSignature = '';
+    let missingDrivers: string[] | null = null;
+    let closed = false;
 
-    const finish = (result: NativePortInfo | null) => {
+    const finish = (result: NativePortInfo | null, error?: DOMException) => {
+      if (closed) return;
+      closed = true;
+      window.clearInterval(timer);
       document.removeEventListener('keydown', onKeyDown, true);
       overlay.remove();
       previousFocus?.focus?.();
       if (result) resolve(result);
-      else reject(new DOMException('No port selected by the user.', 'NotFoundError'));
+      else reject(error ?? new DOMException('No port selected by the user.', 'NotFoundError'));
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -222,73 +280,103 @@ function choosePort(boardsFirst: boolean): Promise<NativePortInfo> {
       }
     };
 
-    const render = async () => {
-      list.innerHTML = '<li class="sticial-port-picker__empty">Looking for boards…</li>';
+    const addOption = (titleText: string, detailText: string, onPick: () => void, extraClass = '') => {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `sticial-port-picker__port ${extraClass}`.trim();
+      const title = document.createElement('strong');
+      title.textContent = titleText;
+      const detail = document.createElement('span');
+      detail.textContent = detailText;
+      button.append(title, detail);
+      button.addEventListener('click', onPick);
+      item.append(button);
+      list.append(item);
+    };
+    const addNote = (text: string, className = 'sticial-port-picker__empty') => {
+      const item = document.createElement('li');
+      item.className = className;
+      item.textContent = text;
+      list.append(item);
+    };
+
+    /** Redraws the list when what is plugged in changed (or when asked), keeping focus otherwise. */
+    const render = async (force = false) => {
       let ports: NativePortInfo[] = [];
+      let drives: Uf2DriveInfo[] = [];
       try {
-        ports = await desktopInvoke<NativePortInfo[]>('serial_list');
+        [ports, drives] = await Promise.all([
+          desktopInvoke<NativePortInfo[]>('serial_list'),
+          desktopInvoke<Uf2DriveInfo[]>('uf2_drives').catch(() => [] as Uf2DriveInfo[]),
+        ]);
       } catch (error) {
         list.innerHTML = '';
-        const item = document.createElement('li');
-        item.className = 'sticial-port-picker__empty';
-        item.textContent = desktopErrorMessage(error, 'Could not list serial ports.');
-        list.append(item);
+        addNote(desktopErrorMessage(error, 'Could not list serial ports.'));
         return;
       }
-      list.innerHTML = '';
+      if (closed) return;
       const boardPorts = ports.filter((port) => isBoardUsbVendor(port.usbVendorId));
       const otherPorts = ports.filter((port) => !isBoardUsbVendor(port.usbVendorId));
       const shown = showOtherPorts ? [...boardPorts, ...otherPorts] : boardPorts;
 
-      if (shown.length === 0) {
-        const item = document.createElement('li');
-        item.className = 'sticial-port-picker__empty';
-        item.textContent = 'No boards found. Plug your board in with a USB cable, then press Refresh.';
-        list.append(item);
+      // Windows sees a board but has no driver for it: it never becomes a port. Checked once.
+      if (boardPorts.length === 0 && drives.length === 0 && missingDrivers === null) {
+        missingDrivers = await desktopInvoke<string[]>('usb_boards_without_driver').catch(() => []);
+        if (closed) return;
+      }
+      const signature = JSON.stringify([shown.map((port) => port.path), drives.map((drive) => drive.path), otherPorts.length, showOtherPorts, missingDrivers]);
+      if (!force && signature === lastSignature) return;
+      lastSignature = signature;
+      list.innerHTML = '';
+
+      for (const drive of drives) {
+        addOption(
+          `Raspberry Pi Pico in install mode (drive ${drive.path.replace(/\\$/, '')})`,
+          'It needs MicroPython before it can connect. Click to install it now.',
+          () => finish(null, installModeError(drive)),
+          'sticial-port-picker__port--install',
+        );
+      }
+      if (shown.length === 0 && drives.length === 0) {
+        addNote('No boards found yet. Plug your board in with a USB cable: it appears here by itself.');
+        if (missingDrivers && missingDrivers.length > 0) {
+          addNote(
+            `Windows found "${missingDrivers[0]}" but has no driver for it, so it cannot be used yet. Open Settings, Windows Update, Advanced options, Optional updates, Driver updates, and install the driver for it (or ask your teacher). Then unplug the board and plug it back in.`,
+            'sticial-port-picker__warning',
+          );
+        }
       }
       for (const port of shown) {
-        const item = document.createElement('li');
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'sticial-port-picker__port';
-        const title = document.createElement('strong');
-        title.textContent = port.label || port.path;
-        const detail = document.createElement('span');
-        detail.textContent = port.label && port.label !== port.path ? port.path : 'Serial port';
-        button.append(title, detail);
-        button.addEventListener('click', () => finish(port));
-        item.append(button);
-        list.append(item);
+        addOption(port.label || port.path, port.label && port.label !== port.path ? port.path : 'Serial port', () => finish(port));
       }
       if (!showOtherPorts && otherPorts.length > 0) {
-        const item = document.createElement('li');
-        const more = document.createElement('button');
-        more.type = 'button';
-        more.className = 'sticial-port-picker__port';
-        const title = document.createElement('strong');
-        title.textContent = `Show other ports (${otherPorts.length})`;
-        const detail = document.createElement('span');
-        detail.textContent = 'Bluetooth and built-in ports. Use this if your board is not listed above.';
-        more.append(title, detail);
-        more.addEventListener('click', () => {
+        addOption(`Show other ports (${otherPorts.length})`, 'Bluetooth and built-in ports. Use this if your board is not listed above.', () => {
           showOtherPorts = true;
-          void render();
+          void render(true);
         });
-        item.append(more);
-        list.append(item);
       }
-      const firstButton = list.querySelector('button') as HTMLButtonElement | null;
-      (firstButton ?? (overlay.querySelector('[data-action="refresh"]') as HTMLButtonElement)).focus();
+      const focused = document.activeElement;
+      if (!focused || !overlay.contains(focused) || !list.contains(focused)) {
+        const firstButton = list.querySelector('button') as HTMLButtonElement | null;
+        (firstButton ?? (overlay.querySelector('[data-action="refresh"]') as HTMLButtonElement)).focus();
+      }
     };
 
     overlay.addEventListener('click', (event) => {
       const action = (event.target as HTMLElement).closest('[data-action]')?.getAttribute('data-action');
       if (action === 'cancel' || event.target === overlay) finish(null);
-      if (action === 'refresh') void render();
+      if (action === 'refresh') {
+        missingDrivers = null;
+        void render(true);
+      }
     });
     document.addEventListener('keydown', onKeyDown, true);
     document.body.append(overlay);
-    void render();
+    list.innerHTML = '<li class="sticial-port-picker__empty">Looking for boards…</li>';
+    void render(true);
+    // Boards plugged in while the list is open show up without pressing Refresh.
+    const timer = window.setInterval(() => void render(), 1500);
   });
 }
 

@@ -7,6 +7,8 @@
 //                                   bundled download cache when present)
 //   compile_sketch                  arduino-cli compile -> .hex
 //   esp32_flash                     writes an ESP32 program with the tools pack's esptool
+//   uf2_drives / uf2_install        a Pico in install mode, and copying MicroPython onto it
+//   usb_boards_without_driver       boards Windows has no driver for (no COM port)
 //   arduino_cli_json                arduino-cli lib list/search/install/uninstall
 //   update_check / update_install   new versions from GitHub Releases (tauri-plugin-updater;
 //                                   endpoint and public key in tauri.conf.json)
@@ -855,6 +857,94 @@ async fn esp32_flash(
 }
 
 // ---------------------------------------------------------------------------------------------
+// Raspberry Pi Pico: MicroPython goes on by copying a .uf2 file onto the drive the Pico shows
+// while it is in install mode (BOOTSEL). That drive has INFO_UF2.TXT ("Board-ID: RP2350").
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Uf2Drive {
+    /// "I:\"
+    path: String,
+    /// "Raspberry Pi RP2350"
+    model: String,
+    /// "RP2350", or "RPI-RP2" for the RP2040 (the first Pico and Pico W).
+    board_id: String,
+}
+
+/// Drives with INFO_UF2.TXT: a Pico (or another UF2 board) waiting in install mode.
+#[tauri::command]
+fn uf2_drives() -> Vec<Uf2Drive> {
+    (b'C'..=b'Z')
+        .filter_map(|letter| {
+            let root = format!("{}:\\", letter as char);
+            // Skips letters with no drive (or a card reader with no card) before reading a file.
+            fs2::available_space(Path::new(&root)).ok()?;
+            let info = fs::read_to_string(Path::new(&root).join("INFO_UF2.TXT")).ok()?;
+            let field = |name: &str| {
+                info.lines()
+                    .find_map(|line| line.trim().strip_prefix(name))
+                    .map(|value| value.trim().to_string())
+                    .unwrap_or_default()
+            };
+            Some(Uf2Drive { model: field("Model:"), board_id: field("Board-ID:"), path: root })
+        })
+        .collect()
+}
+
+/// Copies a .uf2 image (as hex) onto a Pico's install drive. The Pico restarts into the new
+/// firmware as soon as it has the whole file, so the drive may vanish before the copy "finishes".
+#[tauri::command]
+async fn uf2_install(drive: String, image_hex: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = drive.as_bytes();
+        let valid = bytes.len() == 3 && bytes[0].is_ascii_uppercase() && &drive[1..] == ":\\";
+        if !valid {
+            return Err("That is not a drive.".to_string());
+        }
+        let root = Path::new(&drive);
+        if !root.join("INFO_UF2.TXT").exists() {
+            return Err("The Pico's drive is gone. Hold BOOTSEL while you plug the Pico in, then try again.".into());
+        }
+        let image = hex_to_bytes(&image_hex).ok_or("The MicroPython file could not be read.")?;
+        let mut file = fs::File::create(root.join("micropython.uf2"))
+            .map_err(|error| format!("Could not write to the Pico's drive: {error}"))?;
+        file.write_all(&image)
+            .map_err(|error| format!("Copying MicroPython to the Pico stopped: {error}"))?;
+        // Errors here mean the Pico already restarted with the new firmware.
+        let _ = file.sync_all();
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// USB boards Windows found but has no working driver for (a CH340 or CP210x USB chip needs
+/// one on some PCs): they never show up as a COM port. Names, e.g. "USB2.0-Serial".
+#[tauri::command]
+async fn usb_boards_without_driver() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(windows)]
+        {
+            let script = "Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match 'VID_(1A86|10C4|0403|2341|2A03|2E8A|303A)' -and $_.Status -ne 'OK' } | ForEach-Object { $_.FriendlyName }";
+            let output = quiet_command("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", script])
+                .output();
+            if let Ok(output) = output {
+                return String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .map(|line| line.trim().to_string())
+                    .filter(|line| !line.is_empty())
+                    .collect();
+            }
+        }
+        Vec::new()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------------------------
 // Projects (one JSON file in the app data folder)
 // ---------------------------------------------------------------------------------------------
 
@@ -1175,6 +1265,9 @@ fn main() {
             ensure_arduino_core,
             compile_sketch,
             esp32_flash,
+            uf2_drives,
+            uf2_install,
+            usb_boards_without_driver,
             arduino_cli_json,
             serial_list,
             serial_open,

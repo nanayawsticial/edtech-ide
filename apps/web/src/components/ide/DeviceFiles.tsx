@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { CircuitBoard, Download, File, RefreshCw, Zap } from 'lucide-react';
-import { micropythonFirmwareFor } from '@/lib/serial/micropythonFirmware';
+import { installMicroPythonCopy, micropythonFirmwareFor } from '@/lib/serial/micropythonFirmware';
 import { useSplitViewEventBus } from './split-view/SplitViewEventBus';
 import { motion } from 'framer-motion';
 import { Button } from '@/components/ui/Button';
@@ -23,7 +23,7 @@ function inferFileType(filename: string): string {
 }
 
 export default function DeviceFiles({ webSerial }: { webSerial: ReturnType<typeof useWebSerial> }) {
-    const { isConnected, runMicroPythonCommand, isFlashing, isInstallingMicroPython } = webSerial;
+    const { isConnected, runMicroPythonCommand, isFlashing, isInstallingMicroPython, connectedBoard } = webSerial;
     const { compileStrategy, currentBoard } = useBoard();
     const eventBus = useSplitViewEventBus();
     const firmware = micropythonFirmwareFor(currentBoard);
@@ -130,8 +130,7 @@ except Exception as e:
                             Install MicroPython
                         </div>
                         <p className="mt-2 text-xs leading-5 text-[var(--ui-color-text-muted)]">
-                            A new {currentBoard} has no MicroPython yet, so Upload cannot reach it. Install it once per board
-                            (about a minute; it erases what is on the board). Keep the USB cable plugged in.
+                            {installMicroPythonCopy(currentBoard, firmware, isConnected && connectedBoard?.family === 'raspberry' && !/not running|install mode/i.test(connectedBoard.name))}
                         </p>
                         <Button
                             icon={<Zap size={14} />}

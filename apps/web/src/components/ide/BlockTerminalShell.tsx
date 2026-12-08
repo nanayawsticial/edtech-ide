@@ -6,7 +6,7 @@ import ConsolePanel from "./ConsolePanel";
 import type { useWebSerial, SerialMessage } from "../../hooks/useWebSerial";
 import { useSimulationStore } from "@/stores/simulationStore";
 import { useBoard } from "@/contexts/BoardContext";
-import { micropythonFirmwareFor } from "@/lib/serial/micropythonFirmware";
+import { installMicroPythonCopy, micropythonFirmwareFor } from "@/lib/serial/micropythonFirmware";
 import { useSplitViewEventBus } from "./split-view/SplitViewEventBus";
 
 export type BlockTerminalTab = "serial" | "build" | "connection";
@@ -335,7 +335,7 @@ export default function BlockTerminalShell({
   );
 }
 
-/** For boards that come without MicroPython (the ESP32): installs it once, from the blocks screen. */
+/** For boards that come without MicroPython (the ESP32, a new Pico): installs it once, from the blocks screen. */
 function InstallMicroPythonCard({ webSerial }: { webSerial: ReturnType<typeof useWebSerial> }) {
   const { currentBoard } = useBoard();
   const eventBus = useSplitViewEventBus();
@@ -347,8 +347,11 @@ function InstallMicroPythonCard({ webSerial }: { webSerial: ReturnType<typeof us
       <div className="min-w-0 max-w-xl">
         <p className="text-sm font-semibold text-[var(--ui-color-text-on-surface)]">Install MicroPython</p>
         <p className="mt-1 text-xs leading-5 ui-panel-copy-quiet">
-          A new {currentBoard} has no MicroPython yet, so Upload cannot reach it. Install it once per board (about a
-          minute; it erases what is on the board).
+          {installMicroPythonCopy(
+            currentBoard,
+            firmware,
+            webSerial.isConnected && webSerial.connectedBoard?.family === "raspberry" && !/not running|install mode/i.test(webSerial.connectedBoard.name),
+          )}
         </p>
       </div>
       <button
