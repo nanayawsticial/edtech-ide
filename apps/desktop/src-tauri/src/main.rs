@@ -53,10 +53,29 @@ fn to_args(list: &[&str]) -> Vec<String> {
     list.iter().map(|value| value.to_string()).collect()
 }
 
+/// Resource paths come back in Windows' extended form (`\\?\C:\...`). arduino-cli does not see
+/// that as the same kind of path as `C:\...`: when a learner also has a library of the same name
+/// in Documents\Arduino\libraries (LiquidCrystal_I2C, say), it builds both copies into one folder
+/// and the link fails with "multiple definition of ...". Hand it the plain `C:\...` form.
+fn plain_path(path: PathBuf) -> PathBuf {
+    let plain = {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            Some(PathBuf::from(format!(r"\\{rest}")))
+        } else {
+            text.strip_prefix(r"\\?\")
+                .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+                .map(PathBuf::from)
+        }
+    };
+    plain.unwrap_or(path)
+}
+
 fn cli_path(app: &AppHandle) -> Result<PathBuf, String> {
     let path = app
         .path()
         .resolve("bin/arduino-cli.exe", BaseDirectory::Resource)
+        .map(plain_path)
         .map_err(|error| error.to_string())?;
     if path.exists() {
         Ok(path)
@@ -71,6 +90,7 @@ fn arduino_staging_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path()
         .resolve("arduino-staging", BaseDirectory::Resource)
         .ok()
+        .map(plain_path)
         .filter(|path| path.exists())
 }
 
@@ -80,6 +100,7 @@ fn arduino_libraries_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path()
         .resolve("arduino-libraries", BaseDirectory::Resource)
         .ok()
+        .map(plain_path)
         .filter(|path| path.exists())
 }
 

@@ -103,7 +103,7 @@ jobs:
           ($core.Name -replace '^avr-(.*)\.tar\.bz2$', '$1') | Set-Content -NoNewline "$staging\avr-core-version.txt"
           Get-ChildItem -Recurse $staging | Measure-Object -Sum Length | ForEach-Object { "Bundled cache: {0:N1} MB in {1} files" -f ($_.Sum / 1MB), $_.Count }
 
-      # The Arduino libraries the blocks use (displays, sensors, NeoPixels, servo, IR, keypad), so
+      # The Arduino libraries the blocks use (displays, sensors, NeoPixels, servo, IR, keypad, RFID), so
       # programs that use them compile offline. The app passes this folder to arduino-cli with
       # --libraries; libraries a learner installs from the Library Manager still work as before.
       - name: Bundle the Arduino libraries the blocks use
@@ -114,7 +114,7 @@ jobs:
           $env:ARDUINO_DIRECTORIES_USER = "$env:RUNNER_TEMP\arduino-libs-user"
           & $cli lib update-index
           if ($LASTEXITCODE -ne 0) { throw "lib update-index failed" }
-          & $cli lib install "Adafruit NeoPixel" "LiquidCrystal I2C" "Servo" "DHT sensor library" "Adafruit BME280 Library" "Adafruit Unified Sensor" "BH1750" "Adafruit SSD1306" "Adafruit GFX Library" "IRremote" "Keypad"
+          & $cli lib install "Adafruit NeoPixel" "LiquidCrystal I2C" "Servo" "DHT sensor library" "Adafruit BME280 Library" "Adafruit Unified Sensor" "BH1750" "Adafruit SSD1306" "Adafruit GFX Library" "IRremote" "Keypad" "MFRC522"
           if ($LASTEXITCODE -ne 0) { throw "lib install failed" }
           $libraries = "apps/desktop/src-tauri/arduino-libraries"
           New-Item -ItemType Directory -Force $libraries | Out-Null
@@ -125,10 +125,10 @@ jobs:
           @(
             '#include <Wire.h>', '#include <Servo.h>', '#include <DHT.h>', '#include <Adafruit_Sensor.h>',
             '#include <Adafruit_BME280.h>', '#include <BH1750.h>', '#include <Adafruit_GFX.h>', '#include <Adafruit_SSD1306.h>',
-            '#include <LiquidCrystal_I2C.h>', '#include <Adafruit_NeoPixel.h>', '#include <IRremote.hpp>', '#include <Keypad.h>',
-            'Servo servo_9; DHT dht_2(2, DHT11); Adafruit_BME280 bme; BH1750 lightMeter;',
+            '#include <LiquidCrystal_I2C.h>', '#include <Adafruit_NeoPixel.h>', '#include <IRremote.hpp>', '#include <Keypad.h>', '#include <SPI.h>', '#include <MFRC522.h>',
+            'Servo servo_9; DHT dht_2(2, DHT11); Adafruit_BME280 bme; BH1750 lightMeter; MFRC522 rfid(10, 9);',
             'LiquidCrystal_I2C lcd(0x27, 16, 2); Adafruit_NeoPixel pixels_6(8, 6, NEO_GRB + NEO_KHZ800);',
-            'void setup() { servo_9.attach(9); dht_2.begin(); lcd.init(); pixels_6.begin(); IrReceiver.begin(3); }',
+            'void setup() { servo_9.attach(9); dht_2.begin(); lcd.init(); pixels_6.begin(); IrReceiver.begin(3); SPI.begin(); rfid.PCD_Init(); }',
             'void loop() { }'
           ) | Set-Content "$sketch\KitLibs.ino"
           $env:ARDUINO_DIRECTORIES_USER = "$env:RUNNER_TEMP\arduino-empty-user"
