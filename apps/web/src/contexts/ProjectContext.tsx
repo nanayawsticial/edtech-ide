@@ -34,6 +34,10 @@ export interface ProjectContextValue {
   /** Creates a saved project from files (an import); does not open it. Resolves to its id. */
   createProjectFromFiles: (name: string, files: FileItem[], meta: Omit<ProjectMeta, "version">) => Promise<string>;
   startNewSketch: () => void;
+  /** Opens a saved project in the workspace that is already open (the Project Rail's sketch list). */
+  openProject: (id: string, meta: ProjectMeta | null) => void;
+  /** Changes when a project is opened in place, so the workspace starts afresh for it. */
+  workspaceKey: number;
 }
 
 const ProjectContext = createContext<ProjectContextValue | undefined>(undefined);
@@ -155,6 +159,27 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     setProjectNameState(name);
     useEditorStore.getState().setHasUnsavedChanges(true);
   }, []);
+
+  const [workspaceKey, setWorkspaceKey] = useState(0);
+  const openProject = useCallback(
+    (id: string, meta: ProjectMeta | null) => {
+      if (meta) {
+        setCurrentBoard(meta.board as any);
+        setCodingMode(meta.mode);
+        setLanguage(meta.language);
+        setGenerator(meta.generator);
+        if (meta.environment) setEnvironment(meta.environment);
+      }
+      clearPendingProjectIntent();
+      useEditorStore.getState().resetEditorState();
+      useBlocklyStore.getState().resetBlocklyState();
+      useSimulationStore.getState().resetSimulationStore();
+      useCircuitStore.getState().clearCircuit();
+      setProjectId(id);
+      setWorkspaceKey((key) => key + 1);
+    },
+    [clearPendingProjectIntent, setCodingMode, setCurrentBoard, setEnvironment, setGenerator, setLanguage, setProjectId],
+  );
 
   const startNewSketch = useCallback(() => {
     const resolvedLanguage = language === "python" || generator === "micropython" ? "python" : "cpp";
@@ -365,6 +390,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     saveAsProject,
     createProjectFromFiles,
     startNewSketch,
+    openProject,
+    workspaceKey,
   };
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;

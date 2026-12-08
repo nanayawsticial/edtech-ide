@@ -176,6 +176,8 @@ function FileNode({
   }
 
   const isCpp = item.name.endsWith('.cpp') || item.name.endsWith('.h') || item.name.endsWith('.ino');
+  // The sketch's main file: where the program starts (setup and loop, or MicroPython's main.py).
+  const isMain = !item.parentId && /^main\.(cpp|ino|py)$/.test(item.name);
 
   return (
     <div
@@ -214,7 +216,19 @@ function FileNode({
           />
         </div>
       ) : (
-        <span className="flex-1 truncate text-sm font-medium">{item.name}</span>
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="truncate text-sm font-medium">{item.name}</span>
+          {isMain ? (
+            <span
+              title="The program starts here"
+              className={`shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold uppercase tracking-[0.12em] ${
+                isActive ? 'bg-white/20 text-white' : 'bg-[color:var(--ui-surface-elevated)] text-[var(--ui-color-text-soft)]'
+              }`}
+            >
+              main
+            </span>
+          ) : null}
+        </span>
       )}
 
       {!isEditing && item.name !== 'main.blockly' && (
@@ -233,7 +247,15 @@ function FileNode({
 
 // ─── FileExplorer ─────────────────────────────────────────────────────────────
 
-export default function FileExplorer() {
+interface FileExplorerProps {
+  /** Starts a new sketch, for the note that explains files build together. */
+  onNewSketch?: () => void;
+}
+
+/** Files with more than this many entries get a search box. */
+const SEARCH_FROM = 7;
+
+export default function FileExplorer({ onNewSketch }: FileExplorerProps = {}) {
   const files = useEditorStore((state) => state.files);
   const activeFileId = useEditorStore((state) => state.activeFileId);
   const setActiveFileId = useEditorStore((state) => state.setActiveFileId);
@@ -283,6 +305,11 @@ export default function FileExplorer() {
     assembleTree(tree);
     return tree;
   }, [files]);
+
+  const visibleFileCount = useMemo(
+    () => files.filter((file) => !isInternalProjectFile(file) && file.type !== 'folder').length,
+    [files],
+  );
 
   // filteredQuery IS in deps here — no stale closure
   const visibleTree = useMemo(
@@ -366,21 +393,36 @@ export default function FileExplorer() {
       initial="hidden"
       animate="visible"
     >
-      <div className="border-b border-[color:var(--ui-border-soft)] px-4 py-4">
+      <div className="border-b border-[color:var(--ui-border-soft)] px-4 py-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--ui-color-text-soft)]">
             <FolderOpen size={13} className="text-[var(--ui-color-primary)]" />
             Files
           </div>
-          <button 
-            title="New File"
+          <button
+            type="button"
+            title="Add a file to this sketch"
             onClick={() => setIsCreatingFile(true)}
-            className="flex h-6 w-6 items-center justify-center rounded bg-white/5 text-[var(--ui-color-text-soft)] transition-colors hover:bg-white/10 hover:text-white"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-white/5 px-2 py-1 text-xs font-medium text-[var(--ui-color-text-soft)] transition-colors hover:bg-white/10 hover:text-white"
           >
-            <Plus size={14} />
+            <Plus size={13} />
+            <span className="text-xs font-medium">Add file</span>
           </button>
         </div>
-        <div className="relative mt-4">
+        <p className="mt-2 text-xs leading-5 text-[var(--ui-color-text-soft)]">
+          All files in this sketch build together as one program.
+          {onNewSketch ? (
+            <>
+              {' '}For a separate program, use{' '}
+              <button type="button" onClick={onNewSketch} className="font-semibold text-[var(--ui-color-primary)] hover:underline">
+                New sketch
+              </button>
+              .
+            </>
+          ) : null}
+        </p>
+        {visibleFileCount >= SEARCH_FROM || query ? (
+        <div className="relative mt-3">
           <Search
             size={14}
             className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ui-color-text-soft)]"
@@ -393,6 +435,7 @@ export default function FileExplorer() {
             className="ui-input-surface h-11 w-full rounded-[16px] pl-10 pr-4 text-sm outline-none"
           />
         </div>
+        ) : null}
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-3">
@@ -407,7 +450,7 @@ export default function FileExplorer() {
                   onChange={(e) => setNewFileName(e.target.value)}
                   onBlur={() => void handleSubmitNewFile()}
                   onKeyDown={handleNewFileKeyDown}
-                  placeholder="filename.cpp"
+                  placeholder="helpers.h"
                   className="ui-input-surface w-full flex-1 rounded px-1.5 py-0.5 text-sm text-white outline-none"
                 />
              </div>

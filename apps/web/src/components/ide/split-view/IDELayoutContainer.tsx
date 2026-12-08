@@ -26,6 +26,7 @@ import BlocklyWorkspace from '../BlocklyWorkspace';
 import TerminalPanel from '../TerminalPanel';
 import BlockTerminalShell, { BlockSerialMonitor } from '../BlockTerminalShell';
 import FileExplorer from '../FileExplorer';
+import SketchList, { type SketchSummary } from '../SketchList';
 import WorkspaceGuidance from '../WorkspaceGuidance';
 import IdeShellFrame from '../IdeShellFrame';
 import IdeActivityBar from '../IdeActivityBar';
@@ -132,7 +133,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
     setEditorReadabilityMode,
     resetPreferences,
   } = useStudioPreferences();
-  const { projectName, setProjectName, projectId, refreshProjectFiles, saveProject, startNewSketch } = useProject();
+  const { projectName, setProjectName, projectId, refreshProjectFiles, saveProject, startNewSketch, openProject } = useProject();
   const hasUnsavedChanges = useEditorStore((state) => state.hasUnsavedChanges);
   const clearCircuit = useCircuitStore((state) => state.clearCircuit);
   const editor = useEditorOrchestrator();
@@ -253,6 +254,10 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
   // Set when the board changed language: the fresh sketch starts once the language has switched,
   // so it gets main.py instead of main.cpp (or the other way round).
   const newSketchForLanguageRef = React.useRef<string | null>(null);
+  // A saved sketch picked in the Project Rail's list, waiting for the learner to answer the
+  // save-first dialog (the same one New sketch uses).
+  const [pendingOpenSketch, setPendingOpenSketch] = React.useState<SketchSummary | null>(null);
+  const pendingOpenSketchRef = React.useRef<SketchSummary | null>(null);
 
   const switchBoardWithNewSketch = React.useCallback((board: BoardKey) => {
     newSketchForLanguageRef.current = BOARD_CONFIG[board].language;
@@ -271,6 +276,14 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
     setIsNewSketchDialogOpen(false);
     setIsSavingBeforeNewSketch(false);
 
+    const sketch = pendingOpenSketchRef.current;
+    if (sketch) {
+      pendingOpenSketchRef.current = null;
+      setPendingOpenSketch(null);
+      openProject(sketch.id, sketch.meta);
+      return;
+    }
+
     const board = pendingBoardSwitchRef.current;
     if (board) {
       pendingBoardSwitchRef.current = null;
@@ -284,7 +297,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
     if (editor.environment === 'virtual') {
       layout.setStudioView('circuit');
     }
-  }, [editor.environment, layout, startNewSketch, switchBoardWithNewSketch]);
+  }, [editor.environment, layout, openProject, startNewSketch, switchBoardWithNewSketch]);
 
   /**
    * From the board menu. A board with the same language (Uno to Nano) just changes the board;
@@ -321,10 +334,24 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
     setIsNewSketchDialogOpen(true);
   }, [executeNewSketch, hasUnsavedChanges]);
 
+  /** From the Project Rail's sketch list: opens a saved sketch, asking to save the open one first. */
+  const handleRequestOpenSketch = React.useCallback((sketch: SketchSummary) => {
+    pendingOpenSketchRef.current = sketch;
+    setPendingOpenSketch(sketch);
+    if (!hasUnsavedChanges) {
+      executeNewSketch();
+      return;
+    }
+
+    setIsNewSketchDialogOpen(true);
+  }, [executeNewSketch, hasUnsavedChanges]);
+
   const handleCancelNewSketch = React.useCallback(() => {
     pendingNewSketchAfterSaveRef.current = false;
     pendingBoardSwitchRef.current = null;
     setPendingBoardSwitch(null);
+    pendingOpenSketchRef.current = null;
+    setPendingOpenSketch(null);
     setIsSavingBeforeNewSketch(false);
     setIsNewSketchDialogOpen(false);
   }, []);
@@ -362,6 +389,8 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
     pendingNewSketchAfterSaveRef.current = false;
     pendingBoardSwitchRef.current = null;
     setPendingBoardSwitch(null);
+    pendingOpenSketchRef.current = null;
+    setPendingOpenSketch(null);
     autoSaveManager.closeSaveModal();
   }, [autoSaveManager]);
 
@@ -430,13 +459,18 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
             description="The project file tree crashed. You can reload just the explorer or refresh its state without leaving the IDE."
             onResetState={handleResetFileExplorerZone}
           >
-            <FileExplorer />
+            <div className="flex h-full min-h-0 flex-col">
+              <SketchList onNewSketch={handleRequestNewSketch} onOpenSketch={handleRequestOpenSketch} />
+              <div className="min-h-0 flex-1">
+                <FileExplorer onNewSketch={handleRequestNewSketch} />
+              </div>
+            </div>
           </IDEErrorBoundary>
         ),
       },
       { id: 'libraries', label: 'Libraries', content: <LibraryHub /> },
     ],
-    [handleResetFileExplorerZone],
+    [handleRequestNewSketch, handleRequestOpenSketch, handleResetFileExplorerZone],
   );
 
   const preferencesDialog = (
@@ -489,7 +523,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
   const leftStage = (
     <IdeLeftRail
       title="Project Rail"
-      subtitle="Keep project files close while the editor stays in focus."
+      subtitle="Your sketches, and the files of the one that is open."
       views={leftViews}
       activeView={layout.leftRailView}
       onChangeView={layout.setLeftRailView}
@@ -729,6 +763,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
           onDiscard={handleDiscardNewSketch}
           onSaveFirst={() => void handleSaveThenNewSketch()}
           boardSwitch={pendingBoardSwitch ? { board: pendingBoardSwitch, runtimeLabel: BOARD_CONFIG[pendingBoardSwitch].runtimeLabel } : null}
+          openSketch={pendingOpenSketch ? { name: pendingOpenSketch.name } : null}
         />
       </div>
     );
@@ -826,6 +861,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
           onDiscard={handleDiscardNewSketch}
           onSaveFirst={() => void handleSaveThenNewSketch()}
           boardSwitch={pendingBoardSwitch ? { board: pendingBoardSwitch, runtimeLabel: BOARD_CONFIG[pendingBoardSwitch].runtimeLabel } : null}
+          openSketch={pendingOpenSketch ? { name: pendingOpenSketch.name } : null}
         />
     </div>
   );

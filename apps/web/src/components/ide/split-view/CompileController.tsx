@@ -3,7 +3,7 @@ import { API_BASE_URL, apiFetch, safeJson } from '@/lib/api';
 import { useEditorOrchestrator } from './EditorOrchestrator';
 import { useCircuitOrchestrator } from './CircuitOrchestrator';
 import { useSplitViewEventBus } from './SplitViewEventBus';
-import { extractCompileFeedback } from '@/lib/simulator/compileFeedback';
+import { extractCompileFeedback, tidyCompileLog } from '@/lib/simulator/compileFeedback';
 import { useSimulationStore } from '@/stores/simulationStore';
 import { encodeUtf8AsHex } from './helpers';
 import { micropythonBoardMatches, type UsbBoardDescription } from '@/lib/serial/boardIdentity';
@@ -16,6 +16,9 @@ import { findPicoDrives, picoSerialPortPresent } from '@/lib/serial/picoInstall'
 import { usePicoInstallStore } from '@/stores/picoInstallStore';
 import type { ConnectResult } from '@/hooks/web-serial/useSerialTransport';
 import PicoInstallDialog from '../PicoInstallDialog';
+import SketchConflictDialog from '../SketchConflictDialog';
+import { describeConflictFunctions, extraProgramPaths, findEntryPointConflicts } from '@/lib/projects/sketchEntryPoints';
+import { useSketchConflictStore } from '@/stores/sketchConflictStore';
 
 /** Said before an ESP32 (C++) compile: the very first one installs the ESP32 tools. */
 const ESP32_FIRST_COMPILE_NOTE =
@@ -163,6 +166,23 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     return true;
   }, [checkConnectedBoard, connectBoard]);
 
+  /**
+   * False (and explains, in a dialog and in Build output) when two files in the sketch both define
+   * setup() or loop(): the linker would only say "multiple definition of setup()".
+   */
+  const sketchHasOneProgram = useCallback(() => {
+    if (arduinoProjectFiles.length < 2) return true;
+    const conflicts = findEntryPointConflicts(arduinoProjectFiles, arduinoEntryFilePath);
+    if (conflicts.length === 0) return true;
+    const paths = [...new Set(conflicts.flatMap((conflict) => conflict.paths))];
+    webSerial.addMessage(
+      'error',
+      `${paths.join(' and ')} each have ${describeConflictFunctions(conflicts)}. A sketch is one program, so it can have only one of each: move the other program into a new sketch.`,
+    );
+    useSketchConflictStore.getState().show({ conflicts, entryPath: arduinoEntryFilePath, extraPaths: extraProgramPaths(conflicts) });
+    return false;
+  }, [arduinoEntryFilePath, arduinoProjectFiles, webSerial]);
+
   const buildArduinoCompilePayload = useCallback(
     () => ({
       board: currentBoard,
@@ -186,6 +206,10 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
       return;
     }
 
+    if (!sketchHasOneProgram()) {
+      return;
+    }
+
     setIsCompiling(true);
     clearCompileFeedback();
     webSerial.addMessage('system', `Compiling ${arduinoCompileScopeLabel} for ${currentBoard}...`);
@@ -200,6 +224,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
         body: JSON.stringify(buildArduinoCompilePayload()),
       });
       const data = await safeJson<CompileResponse>(res);
+      if (data?.log) data.log = tidyCompileLog(data.log);
 
       if (res.ok && data?.success) {
         clearCompileFeedback();
@@ -220,7 +245,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     } finally {
       setIsCompiling(false);
     }
-  }, [arduinoCompileScopeLabel, boardConfig?.uploadTransport, buildArduinoCompilePayload, clearCompileFeedback, compileStrategy, currentBoard, openBlockTerminalTab, reportUnsupportedBoardAction, setCompileFeedback, supportsDeviceFiles, webSerial]);
+  }, [arduinoCompileScopeLabel, boardConfig?.uploadTransport, buildArduinoCompilePayload, clearCompileFeedback, compileStrategy, currentBoard, openBlockTerminalTab, reportUnsupportedBoardAction, setCompileFeedback, sketchHasOneProgram, supportsDeviceFiles, webSerial]);
 
   const syncMicroPythonProjectToDevice = useCallback(async () => {
     if (micropythonProjectFiles.length === 0) {
@@ -277,6 +302,10 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     clearCompileFeedback();
     if (compileStrategy === 'unsupported' || boardConfig?.uploadTransport === 'unsupported') {
       reportUnsupportedBoardAction('Upload');
+      return;
+    }
+
+    if (!supportsDeviceFiles && !sketchHasOneProgram()) {
       return;
     }
 
@@ -338,6 +367,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
         body: JSON.stringify(buildArduinoCompilePayload()),
       });
       const data = await safeJson<CompileResponse>(res);
+      if (data?.log) data.log = tidyCompileLog(data.log);
 
       if (res.ok && data?.success && boardConfig?.uploadTransport === 'esptool' && data?.binHex) {
         clearCompileFeedback();
@@ -375,6 +405,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     micropythonProjectFiles.length,
     openBlockTerminalTab,
     reportUnsupportedBoardAction,
+    sketchHasOneProgram,
     supportsDeviceFiles,
     syncMicroPythonProjectToDevice,
     checkConnectedBoard,
@@ -521,6 +552,7 @@ export function CompileController({ children, webSerial }: { children: ReactNode
     <CompileControllerContext.Provider value={value}>
       {children}
       <PicoInstallDialog webSerial={webSerial} board={value.currentBoard} onConnect={value.connectForInstall} />
+      <SketchConflictDialog webSerial={webSerial} />
     </CompileControllerContext.Provider>
   );
 }

@@ -34,6 +34,29 @@ function buildFallbackFeedback(message: string, rawLog: string) {
   } satisfies CompileFeedback;
 }
 
+/**
+ * arduino-cli's "Multiple libraries were found for X.h / Used: ... / Not used: ..." notes, taken
+ * out of a compile log. They only say which copy of a library was used (the app's own, when the
+ * learner also installed one), and on a failed compile they bury the real error.
+ */
+export function tidyCompileLog(log: string): string {
+  const lines = log.split('\n');
+  const kept: string[] = [];
+  let inNote = false;
+  for (const line of lines) {
+    if (/^\s*Multiple libraries were found for /.test(line)) {
+      inNote = true;
+      continue;
+    }
+    if (inNote && /^\s+(Not used|Used):/.test(line)) {
+      continue;
+    }
+    inNote = false;
+    kept.push(line);
+  }
+  return kept.join('\n');
+}
+
 export function extractCompileFeedback(rawLog: string | null | undefined, fallbackMessage = 'Compilation failed.') {
   const log = normalizeCompileLog(rawLog);
   if (!log) {
