@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Link2,
   Link2Off,
+  GraduationCap,
   MoreHorizontal,
   Pencil,
   Play,
@@ -79,6 +80,8 @@ export interface StudioTopBarProps {
   onOpenProject: () => void;
   onNewSketch: () => void;
   onOpenPreferences?: () => void;
+  /** "Show tutorial" in the More menu: replays this workspace's guided tour. */
+  onShowTutorial?: () => void;
   onExportProject?: () => void;
   /** Circuit Lab: "Clear circuit" in the More menu (asks first). */
   onClearCircuit?: () => void;
@@ -115,6 +118,7 @@ export default function StudioTopBar({
   onOpenProject,
   onNewSketch,
   onOpenPreferences,
+  onShowTutorial,
   onExportProject,
   onClearCircuit,
   projectName,
@@ -143,6 +147,7 @@ export default function StudioTopBar({
       ? [{ id: "reset-simulation", label: "Reset simulation", icon: <RotateCcw size={15} />, onSelect: simulation.onReset, disabled: !simulation.canReset }]
       : []),
     ...(onClearCircuit ? [{ id: "clear-circuit", label: "Clear circuit", icon: <Trash2 size={15} />, onSelect: () => setConfirmClear(true) }] : []),
+    ...(onShowTutorial ? [{ id: "tutorial", label: "Show tutorial", icon: <GraduationCap size={15} />, onSelect: onShowTutorial }] : []),
     ...(onOpenPreferences ? [{ id: "preferences", label: "Preferences", icon: <Settings2 size={15} />, onSelect: onOpenPreferences }] : []),
   ];
 
@@ -158,6 +163,7 @@ export default function StudioTopBar({
           <button
             type="button"
             onClick={onVerify}
+            data-tour="verify"
             disabled={isCompiling}
             title="Verify sketch (Ctrl+R)"
             className="flex h-9 items-center gap-2 rounded-[10px] border border-emerald-400/18 bg-emerald-400/18 px-3.5 text-[12px] font-semibold tracking-[0.02em] text-emerald-50 shadow-[0_14px_26px_-18px_rgba(16,185,129,0.65)] transition-all hover:-translate-y-0.5 hover:bg-emerald-400/24 disabled:opacity-60 disabled:hover:translate-y-0"
@@ -168,6 +174,7 @@ export default function StudioTopBar({
           <button
             type="button"
             onClick={onUpload}
+            data-tour="upload"
             disabled={isCompiling}
             title="Upload sketch (Ctrl+U)"
             className="flex h-9 items-center gap-2 rounded-[10px] border border-[color:var(--ui-color-primary)]/26 bg-[color:var(--ui-color-primary-fill)] px-3.5 text-[12px] font-semibold tracking-[0.02em] text-white shadow-[0_16px_28px_-18px_rgba(139,92,246,0.72)] transition-all hover:-translate-y-0.5 hover:bg-[color:var(--ui-color-primary)]/90 disabled:opacity-60 disabled:hover:translate-y-0"
@@ -178,6 +185,7 @@ export default function StudioTopBar({
           <button
             type="button"
             onClick={onConnectDevice}
+            data-tour="connect"
             title={connectTitle}
             className={`flex h-9 items-center gap-2 rounded-[10px] border px-3 text-xs font-medium transition-all ${
               isConnected
@@ -191,6 +199,7 @@ export default function StudioTopBar({
 
           <div className="h-5 w-px bg-[color:var(--ui-border-soft)]" />
 
+          <div data-tour="board-menu" className="flex">
           {onSelectBoard ? (
             <BoardMenu
               boardName={boardName}
@@ -202,6 +211,7 @@ export default function StudioTopBar({
               {boardName}
             </span>
           )}
+          </div>
 
           {onChangeCodingMode ? (
             <div className="inline-flex h-9 items-center gap-0.5 rounded-[10px] border border-[color:var(--ui-border-soft)] bg-[color:var(--ui-surface-elevated)] p-0.5" role="group" aria-label="Coding mode">
@@ -235,7 +245,7 @@ export default function StudioTopBar({
 
         {/* Middle: where the learner is in a simulated project. */}
         {steps ? (
-          <nav aria-label="Project steps" className="flex h-9 items-center gap-0.5 rounded-[10px] border border-[color:var(--ui-border-soft)] bg-[color:var(--ui-surface-elevated)] p-0.5">
+          <nav aria-label="Project steps" data-tour="project-steps" className="flex h-9 items-center gap-0.5 rounded-[10px] border border-[color:var(--ui-border-soft)] bg-[color:var(--ui-surface-elevated)] p-0.5">
             <button
               type="button"
               onClick={steps.onOpenCircuit}
@@ -299,6 +309,7 @@ export default function StudioTopBar({
             <span className="hidden min-[1440px]:inline">New Sketch</span>
           </button>
           {moreItems.length > 0 ? (
+            <span data-tour="more-menu" className="inline-flex">
             <MenuButton
               label="More"
               labelClassName="hidden min-[1440px]:inline"
@@ -306,12 +317,14 @@ export default function StudioTopBar({
               className={quietButton}
               items={moreItems}
             />
+            </span>
           ) : null}
           <ThemeToggle className="h-9 rounded-[10px] px-2 text-[var(--ui-color-text-soft)] hover:bg-[color:var(--ui-surface-elevated)] hover:text-[var(--ui-color-text)]" />
           {simulation ? (
             <button
               type="button"
               onClick={simulation.onToggle}
+              data-tour="simulate"
               disabled={simulation.disabled}
               className={`ml-1 flex h-9 items-center gap-2 rounded-[10px] border px-3.5 text-[12px] font-semibold text-white transition-all disabled:opacity-50 ${
                 simulation.isActive

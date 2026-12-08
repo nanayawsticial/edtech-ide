@@ -1407,6 +1407,7 @@ export default function BreadboardCanvas({
         />
       ) : null}
       <aside
+        data-tour="parts-drawer"
         className={cn(
           'flex h-full shrink-0 overflow-hidden bg-[linear-gradient(180deg,var(--cl-drawer-from)_0%,var(--cl-drawer-to)_100%)] transition-[width,opacity,transform] duration-200 ease-out',
           isCompactViewport

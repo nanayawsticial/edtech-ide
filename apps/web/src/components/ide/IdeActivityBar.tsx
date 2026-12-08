@@ -43,7 +43,7 @@ export default function IdeActivityBar({
   ];
 
   return (
-    <div className="flex h-full w-[54px] flex-col items-center justify-between rounded-none border-r border-[color:var(--ui-border-soft)] bg-[color:var(--ui-surface-quiet)] py-4 shadow-inner backdrop-blur-xl">
+    <div data-tour="files-rail" className="flex h-full w-[54px] flex-col items-center justify-between rounded-none border-r border-[color:var(--ui-border-soft)] bg-[color:var(--ui-surface-quiet)] py-4 shadow-inner backdrop-blur-xl">
       <div className="flex w-full flex-col items-center gap-4">
         {navItems.map((item) => {
           const isEnabled = enabledViews.has(item.id);

@@ -19,14 +19,17 @@ interface ToolbarButtonProps {
   isActive?: boolean;
   disabled?: boolean;
   onClick?: () => void;
+  /** Names the button for the guided tour. */
+  tour?: string;
 }
 
-function ToolbarButton({ label, icon, isActive = false, disabled = false, onClick }: ToolbarButtonProps) {
+function ToolbarButton({ label, icon, isActive = false, disabled = false, onClick, tour }: ToolbarButtonProps) {
   return (
     <button
       type="button"
       title={label}
       aria-label={label}
+      data-tour={tour}
       disabled={disabled}
       onClick={onClick}
       className={`group relative flex h-10 min-w-10 items-center justify-center rounded-full border px-3 transition-all duration-150 ${
@@ -54,13 +57,14 @@ export default function InteractionManager({
   onZoomOut,
 }: InteractionManagerProps) {
   return (
-    <div className="absolute right-3 top-3 z-50 flex items-center gap-1 rounded-full border border-white/8 bg-[color:var(--cl-panel)]/95 p-1 shadow-[0_22px_44px_-28px_rgba(2,6,23,0.95)] sm:right-4 sm:top-4 sm:gap-1.5 sm:p-1.5">
+    <div data-tour="canvas-view-tools" className="absolute right-3 top-3 z-50 flex items-center gap-1 rounded-full border border-white/8 bg-[color:var(--cl-panel)]/95 p-1 shadow-[0_22px_44px_-28px_rgba(2,6,23,0.95)] sm:right-4 sm:top-4 sm:gap-1.5 sm:p-1.5">
       <ToolbarButton
         label={showPalette ? 'Hide parts' : 'Show parts'}
         icon={<LayoutGrid size={15} />}
         isActive={Boolean(showPalette)}
         onClick={onTogglePalette}
         disabled={!onTogglePalette}
+        tour="parts-toggle"
       />
       {onZoomOut ? <ToolbarButton label="Zoom out" icon={<ZoomOut size={15} />} onClick={onZoomOut} /> : null}
       {onZoomIn ? <ToolbarButton label="Zoom in" icon={<ZoomIn size={15} />} onClick={onZoomIn} /> : null}

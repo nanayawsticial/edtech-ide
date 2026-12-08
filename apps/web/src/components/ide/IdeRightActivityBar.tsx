@@ -31,7 +31,7 @@ export default function IdeRightActivityBar({
   };
 
   return (
-    <div className="flex h-full w-[54px] flex-col items-center rounded-none border-l border-[color:var(--ui-border-soft)] bg-[color:var(--ui-surface-quiet)] py-4 shadow-inner backdrop-blur-xl">
+    <div data-tour="right-rail" className="flex h-full w-[54px] flex-col items-center rounded-none border-l border-[color:var(--ui-border-soft)] bg-[color:var(--ui-surface-quiet)] py-4 shadow-inner backdrop-blur-xl">
       <div className="flex w-full flex-1 flex-col items-center gap-4">
         {views.map((view) => {
           const isActive = activeView === view.id && !isCollapsed;

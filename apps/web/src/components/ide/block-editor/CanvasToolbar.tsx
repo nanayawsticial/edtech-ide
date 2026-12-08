@@ -190,6 +190,7 @@ export function CanvasToolbar({
         <button
           type="button"
           onClick={onToggleCodePanel}
+          data-tour="block-code"
           aria-pressed={showCodePanel}
           title={showCodePanel ? 'Hide the code' : 'Show the code these blocks make'}
           className={`${TOOLBAR_BUTTON_CLASS} ${showCodePanel ? 'border-violet-300/40 bg-violet-400/20 text-white' : ''}`}
@@ -201,6 +202,7 @@ export function CanvasToolbar({
           <button
             type="button"
             onClick={onToggleMonitor}
+            data-tour="block-monitor"
             aria-pressed={showMonitor}
             title={showMonitor ? 'Hide the Serial Monitor' : 'Show the Serial Monitor: what the board prints'}
             className={`${TOOLBAR_BUTTON_CLASS} ${showMonitor ? 'border-violet-300/40 bg-violet-400/20 text-white' : ''}`}
