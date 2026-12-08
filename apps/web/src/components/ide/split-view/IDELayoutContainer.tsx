@@ -53,6 +53,8 @@ import { useCircuitOrchestrator } from './CircuitOrchestrator';
 import { useCompileController } from './CompileController';
 import { useAutoSaveManager } from './AutoSaveManager';
 import { useIDELayoutState } from './hooks/useIDELayoutState';
+import GuidedTour from '@/components/tour/GuidedTour';
+import { useTourStore, type TourId } from '@/stores/tourStore';
 
 const TextEditor = dynamic(() => import('../TextEditor'), { ssr: false });
 const SimulationCanvas = dynamic(() => import('../SimulationCanvas'), { ssr: false, loading: () => null });
@@ -463,7 +465,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
   );
 
   const textCenterStage = (
-    <div className="ui-foundation-panel relative flex h-full w-full min-h-0 min-w-0 flex-1 overflow-hidden rounded-none">
+    <div data-tour="code-editor" className="ui-foundation-panel relative flex h-full w-full min-h-0 min-w-0 flex-1 overflow-hidden rounded-none">
       <IDEErrorBoundary
         zone="Text Editor"
         title="The text editor hit a problem"
@@ -592,6 +594,11 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
   );
 
   // The one top bar (StudioTopBar): what every workspace shares, then each adds its own pieces.
+  // The guided tour for the workspace on screen: it runs the first time, and from More > Show tutorial.
+  const tourId: TourId =
+    editor.environment === 'virtual' && layout.activeView === 'circuit' ? 'circuit' : editor.isBlockMode ? 'blocks' : 'text';
+  const guidedTour = <GuidedTour key={tourId} tourId={tourId} />;
+
   const sharedTopBarProps: StudioTopBarProps = {
     boardName: editor.currentBoard,
     onSelectBoard: handleSelectBoard,
@@ -609,6 +616,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
     onOpenProject: () => router.push('/dashboard'),
     onNewSketch: handleRequestNewSketch,
     onOpenPreferences: openPreferences,
+    onShowTutorial: () => useTourStore.getState().startTour(tourId),
     onExportProject: handleExportProject,
     projectName,
     onRenameProject: handleProjectNameChange,
@@ -703,6 +711,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
 
         {hiddenCircuitSimulation}
         {preferencesDialog}
+        {guidedTour}
         <SaveProjectModal
           open={autoSaveManager.isSaveModalOpen}
           isSaving={autoSaveManager.isSaving}
@@ -729,6 +738,7 @@ export default function IDELayoutContainer({ webSerial }: { webSerial: WebSerial
     <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[color:var(--ide-shell-bg)]">
       <StudioTopBar {...sharedTopBarProps} />
       {preferencesDialog}
+      {guidedTour}
 
       {editor.isBlockMode ? (
         <div className="mt-2 flex min-h-0 flex-1 px-2 pb-2">{blockModeStage}</div>

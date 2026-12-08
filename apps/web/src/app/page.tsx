@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight, Blocks, BookOpen, CircuitBoard, Code2, LogIn } from "lucide-react";
 import MainLayout from "@/components/layout/MainLayout";
 import OnboardingShell from "@/components/onboarding/OnboardingShell";
+import WelcomeCard from "@/components/tour/WelcomeCard";
 import { useAuth } from "@/contexts/AuthContext";
 import { useProject } from "@/contexts/ProjectContext";
 import { Button } from "@/components/ui/Button";
@@ -127,6 +128,7 @@ export default function WelcomePage() {
           </motion.section>
         </motion.div>
       </OnboardingShell>
+      <WelcomeCard />
     </MainLayout>
   );
 }

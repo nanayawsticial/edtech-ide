@@ -50,7 +50,7 @@ export function CategorySidebar(props: CategorySidebarProps) {
 /** The narrow column of group icons used at laptop widths (like the coloured circles in Scratch). */
 function CategoryRail({ categories, activeCategoryId, onSelectCategory, onOpen, onOpenCategoryManager, learningLevel }: CategorySidebarProps) {
   return (
-    <aside className="flex w-[84px] shrink-0 flex-col items-stretch overflow-hidden border-r border-[color:var(--blockly-sidebar-border)] bg-[image:var(--blockly-sidebar-bg)]">
+    <aside data-tour="block-groups" className="flex w-[84px] shrink-0 flex-col items-stretch overflow-hidden border-r border-[color:var(--blockly-sidebar-border)] bg-[image:var(--blockly-sidebar-bg)]">
       <button
         type="button"
         onClick={onOpen}
@@ -142,6 +142,7 @@ function FullCategorySidebar({
       ) : null}
 
       <aside
+        data-tour="block-groups"
         className={`flex shrink-0 flex-col overflow-hidden bg-[image:var(--blockly-sidebar-bg)] transition-[width,opacity,transform] duration-200 ${
           isCompactLayout
             ? isOpen
