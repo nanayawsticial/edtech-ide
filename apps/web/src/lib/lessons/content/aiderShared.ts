@@ -112,7 +112,7 @@ export const uploadStep = (): LessonStep => ({
   kind: 'run',
   title: 'Upload and find the IP address',
   body: 'Plug the Pico into the computer with the USB cable and click Upload. If a list of ports opens, pick the Pico (it is often called "USB Serial Device"). The Terminal on the right shows what the Pico prints: after "Connected!" comes its IP address, for example 192.168.1.42. Write it down.',
-  hint: 'If the Pico cannot find your network, it lists the networks it can see: copy the name exactly from that list. The Pico 2 W only joins 2.4 GHz networks. If the upload says the board did not answer, the Pico needs MicroPython first: hold its BOOTSEL button while plugging it in, then copy the MicroPython file from micropython.org onto the drive that appears.',
+  hint: 'If the Pico cannot find your network, it lists the networks it can see: copy the name exactly from that list. The Pico 2 W only joins 2.4 GHz networks. If the upload says the board did not answer, the Pico needs MicroPython first: click Install MicroPython in the Device panel and follow the steps (hold BOOTSEL while plugging the Pico in).',
 });
 
 /** `does` finishes the sentence "This program ...". */

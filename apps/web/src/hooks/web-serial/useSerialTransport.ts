@@ -4,7 +4,16 @@ import type { SerialChunkListener, SerialMessageSink, SerialPartialLineSink } fr
 import { BOARD_USB_VENDOR_IDS, isBoardUsbVendor } from '@/lib/serial/boardUsbIds';
 import { describeUsbBoard, type UsbBoardDescription } from '@/lib/serial/boardIdentity';
 
-export type ConnectResult = { connected: true; board: UsbBoardDescription } | { connected: false; problem: string };
+export type ConnectResult =
+  | { connected: true; board: UsbBoardDescription }
+  | {
+      connected: false;
+      problem: string;
+      /** The port list was closed without picking a board (a new Pico is never in it). */
+      cancelled?: boolean;
+      /** Desktop app: the learner picked a Pico waiting in install mode (it needs MicroPython first). */
+      installMode?: boolean;
+    };
 
 export interface SerialTransportController {
   isConnected: boolean;
@@ -227,9 +236,9 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
   }, []);
 
   const connect = useCallback(async (requestedBaudRate?: number): Promise<ConnectResult> => {
-    const fail = (problem: string): ConnectResult => {
+    const fail = (problem: string, extra: { cancelled?: boolean; installMode?: boolean } = {}): ConnectResult => {
       addMessage('error', problem);
-      return { connected: false, problem };
+      return { connected: false, problem, ...extra };
     };
 
     if (!(typeof navigator !== 'undefined' && 'serial' in navigator)) {
@@ -260,10 +269,15 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
         // Refused faster than anyone could click: this window never showed the board list.
         return fail('This window cannot show the list of boards. Open Sticial Studio in Chrome or Edge, or use the desktop app, to connect a board.');
       }
+      if (serialError.name === 'InstallModeError') {
+        addMessage('system', 'The Pico is in install mode: it needs MicroPython before it can connect.');
+        return { connected: false, problem: 'The Pico needs MicroPython first.', installMode: true };
+      }
       if (serialError.name === 'NotFoundError') {
         showAllPortsNextRef.current = true;
         return fail(
-          'No board was chosen. In the list, pick your board (for example "Arduino Uno (COM9)" or "USB-SERIAL CH340"). If it is not in the list, check the USB cable and try again: the next list shows every port.'
+          'No board was chosen. In the list, pick your board (for example "Arduino Uno (COM9)" or "USB-SERIAL CH340"). If it is not in the list, check the USB cable and try again: the next list shows every port.',
+          { cancelled: true },
         );
       }
       if (serialError.name === 'NetworkError' || serialError.name === 'InvalidStateError') {

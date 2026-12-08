@@ -16,6 +16,18 @@ const FAMILY_LABELS: Record<string, string> = {
 /** The language a board is programmed in, shown beside its name (the ESP32 has both). */
 const LANGUAGE_LABELS: Record<string, string> = { cpp: "C++", python: "MicroPython" };
 
+/** A board's full name for the list ("Raspberry Pi Pico 2W" reads "Raspberry Pi Pico 2 W"). */
+export function boardDisplayName(board: string) {
+  return board.replace(/ \(C\+\+\)$/, "").replace(/ 2W$/, " 2 W");
+}
+
+/** A short name for the top bar button, where space is tight: "Pico 2 W", "ESP32 (C++)". */
+export function shortBoardName(board: string) {
+  return board.replace(/^Raspberry Pi Pico/, "Pico").replace(/^Raspberry Pi /, "Pi ").replace(/ 2W$/, " 2 W");
+}
+
+const MENU_WIDTH = 320;
+
 const GROUPS = Object.keys(FAMILY_LABELS).map((family) => ({
   family,
   label: FAMILY_LABELS[family],
@@ -67,16 +79,16 @@ export default function BoardMenu({ boardName, onSelectBoard, buttonClassName, l
         onClick={() => {
           const rect = buttonRef.current?.getBoundingClientRect();
           if (rect) {
-            setPosition({ top: rect.bottom + 8, left: Math.max(8, Math.min(rect.left, window.innerWidth - 264)) });
+            setPosition({ top: rect.bottom + 8, left: Math.max(8, Math.min(rect.left, window.innerWidth - MENU_WIDTH - 8)) });
           }
           setOpen((value) => !value);
         }}
         aria-haspopup="listbox"
         aria-expanded={open}
-        title="Change board"
+        title={`Board: ${boardDisplayName(boardName)}. Click to change it.`}
         className={buttonClassName}
       >
-        <span className={cn("max-w-[140px] truncate", labelClassName)}>{boardName}</span>
+        <span className={cn("max-w-[160px] truncate", labelClassName)}>{shortBoardName(boardName)}</span>
         <ChevronDown size={12} className={cn("opacity-70 transition-transform", open && "rotate-180")} />
       </button>
 
@@ -85,8 +97,8 @@ export default function BoardMenu({ boardName, onSelectBoard, buttonClassName, l
           ref={listRef}
           role="listbox"
           aria-label="Boards"
-          style={{ top: position.top, left: position.left, maxHeight: `min(520px, calc(100vh - ${position.top + 12}px))` }}
-          className="fixed z-[300] w-64 overflow-y-auto rounded-[14px] border border-[color:var(--ui-border-strong)] bg-[color:var(--ui-surface-elevated)] p-1.5 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.85)]"
+          style={{ top: position.top, left: position.left, width: `min(${MENU_WIDTH}px, calc(100vw - 16px))`, maxHeight: `min(520px, calc(100vh - ${position.top + 12}px))` }}
+          className="fixed z-[300] overflow-y-auto rounded-[14px] border border-[color:var(--ui-border-strong)] bg-[color:var(--ui-surface-elevated)] p-1.5 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.85)]"
         >
           {GROUPS.map((group) => (
             <div key={group.family} className="py-1">
@@ -105,14 +117,15 @@ export default function BoardMenu({ boardName, onSelectBoard, buttonClassName, l
                       setOpen(false);
                       if (!selected) onSelectBoard(board);
                     }}
+                    title={boardDisplayName(board)}
                     className={cn(
-                      "flex w-full items-center justify-between gap-2 rounded-[9px] px-2.5 py-2 text-left text-[13px] transition-colors",
+                      "flex w-full items-center justify-between gap-2 rounded-[9px] px-2.5 py-2 text-left text-[13px] leading-snug transition-colors",
                       selected
                         ? "bg-[color:var(--ui-color-primary)]/14 font-semibold text-[var(--ui-color-text)]"
                         : "text-[var(--ui-color-text-muted)] hover:bg-white/[0.06] hover:text-[var(--ui-color-text)]",
                     )}
                   >
-                    <span className="min-w-0 flex-1 truncate">{board.replace(/ \(C\+\+\)$/, "")}</span>
+                    <span className="min-w-0 flex-1">{boardDisplayName(board)}</span>
                     <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--ui-color-text-soft)]">
                       {LANGUAGE_LABELS[BOARD_CONFIG[board].language]}
                     </span>
