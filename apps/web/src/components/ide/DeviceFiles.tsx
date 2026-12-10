@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import { CircuitBoard, Download, File, RefreshCw, Zap } from 'lucide-react';
 import { installMicroPythonCopy, micropythonFirmwareFor } from '@/lib/serial/micropythonFirmware';
 import { useSplitViewEventBus } from './split-view/SplitViewEventBus';
@@ -22,23 +22,7 @@ function inferFileType(filename: string): string {
     return 'text';
 }
 
-export default function DeviceFiles({ webSerial }: { webSerial: ReturnType<typeof useWebSerial> }) {
-    const { isConnected, runMicroPythonCommand, isFlashing, isInstallingMicroPython, connectedBoard } = webSerial;
-    const { compileStrategy, currentBoard } = useBoard();
-    const eventBus = useSplitViewEventBus();
-    const firmware = micropythonFirmwareFor(currentBoard);
-    const [files, setFiles] = useState<DeviceFile[]>([]);
-    const [isLoading, setIsLoading] = useState(false);
-    const createFile = useEditorStore((state) => state.createFile);
-
-    const fetchFiles = useCallback(async () => {
-        if (!isConnected || compileStrategy !== 'micropython-flash' || isFlashing || isInstallingMicroPython) {
-            setFiles([]);
-            return;
-        }
-        setIsLoading(true);
-        try {
-            const script = `
+const LIST_FILES_SCRIPT = `
 import os
 def _ls():
  res=[]
@@ -50,47 +34,121 @@ def _ls():
  print('['+','.join(res)+']')
 _ls()
 `;
-            const out = await runMicroPythonCommand(script);
-            if (out) {
-                const cleanOut = out.trim();
-                if (cleanOut.startsWith('[') && cleanOut.endsWith(']')) {
-                    const parsed = JSON.parse(cleanOut);
-                    setFiles(parsed);
-                } else {
-                    console.error('Failed to parse device files:', cleanOut);
-                }
-            }
-        } catch (error) {
-            console.error(error);
-        } finally {
-            setIsLoading(false);
-        }
-    }, [isConnected, compileStrategy, isFlashing, isInstallingMicroPython, runMicroPythonCommand]);
 
-    useEffect(() => {
-        fetchFiles();
-    }, [fetchFiles]);
-
-    const handleReadFile = async (filename: string) => {
-        setIsLoading(true);
-        try {
-            const script = `
+function readFileScript(filename: string): string {
+    return `
 try:
- with open('${filename}','r') as f:
+ with open(${JSON.stringify(filename)},'r') as f:
   print('====BEGIN====')
   print(f.read())
   print('====END====')
 except Exception as e:
  print('ERROR:', e)
 `;
-            const out = await runMicroPythonCommand(script);
+}
+
+export default function DeviceFiles({ webSerial }: { webSerial: ReturnType<typeof useWebSerial> }) {
+    const {
+        isConnected,
+        runMicroPythonCommand,
+        restartMicroPython,
+        setBoardOutputQuiet,
+        addMessage,
+        isFlashing,
+        isInstallingMicroPython,
+        connectedBoard,
+    } = webSerial;
+    const { compileStrategy, currentBoard } = useBoard();
+    const eventBus = useSplitViewEventBus();
+    const firmware = micropythonFirmwareFor(currentBoard);
+    // null until the learner asks for the list: listing stops the program running on the board, so
+    // it never happens on its own when the panel opens or the board connects.
+    const [files, setFiles] = useState<DeviceFile[] | null>(null);
+    const [problem, setProblem] = useState<string | null>(null);
+    const [isLoading, setIsLoading] = useState(false);
+    const busyRef = useRef(false);
+    const createFile = useEditorStore((state) => state.createFile);
+
+    // A list from before a disconnect may belong to another board.
+    const [wasConnected, setWasConnected] = useState(isConnected);
+    if (wasConnected !== isConnected) {
+        setWasConnected(isConnected);
+        if (!isConnected) {
+            setFiles(null);
+            setProblem(null);
+        }
+    }
+
+    const canTalkToBoard = isConnected && compileStrategy === 'micropython-flash' && !isFlashing && !isInstallingMicroPython;
+
+    /**
+     * Talking to the board through the raw REPL stops the learner's program (Ctrl-C). Keep that
+     * exchange out of the Serial Monitor, then restart the board into main.py as Upload does.
+     */
+    const withProgramPaused = useCallback(async <T,>(task: () => Promise<T>): Promise<T> => {
+        setBoardOutputQuiet(true);
+        try {
+            return await task();
+        } finally {
+            try {
+                addMessage('system', 'Restarting the board so your program runs again...');
+                await restartMicroPython(); // turns the monitor back on just before the restart
+            } catch (error) {
+                addMessage('error', `Could not restart the board: ${(error as Error).message} Press its reset button to run your program again.`);
+            } finally {
+                setBoardOutputQuiet(false);
+            }
+        }
+    }, [addMessage, restartMicroPython, setBoardOutputQuiet]);
+
+    const fetchFiles = useCallback(async () => {
+        if (!canTalkToBoard || busyRef.current) {
+            return;
+        }
+        busyRef.current = true;
+        setIsLoading(true);
+        setProblem(null);
+        try {
+            addMessage('system', "Reading the list of files on the board. Your program pauses for a moment.");
+            const out = await withProgramPaused(() => runMicroPythonCommand(LIST_FILES_SCRIPT));
+            const cleanOut = out.trim();
+            if (cleanOut.startsWith('[') && cleanOut.endsWith(']')) {
+                setFiles(JSON.parse(cleanOut) as DeviceFile[]);
+            } else {
+                console.error('Failed to parse device files:', cleanOut);
+                setProblem('The board sent back something unexpected. Try Refresh again.');
+            }
+        } catch (error) {
+            console.error(error);
+            setProblem((error as Error).message);
+        } finally {
+            busyRef.current = false;
+            setIsLoading(false);
+        }
+    }, [addMessage, canTalkToBoard, runMicroPythonCommand, withProgramPaused]);
+
+    const handleReadFile = async (filename: string) => {
+        if (!canTalkToBoard || busyRef.current) {
+            return;
+        }
+        busyRef.current = true;
+        setIsLoading(true);
+        setProblem(null);
+        try {
+            addMessage('system', `Copying ${filename} from the board. Your program pauses for a moment.`);
+            const out = await withProgramPaused(() => runMicroPythonCommand(readFileScript(filename)));
             if (out.includes('====BEGIN====') && out.includes('====END====')) {
-                const content = out.split('====BEGIN====')[1].split('====END====')[0].replace(/^\n/, '').replace(/\n$/, '');
+                // The board ends its printed lines with \r\n.
+                const content = out.split('====BEGIN====')[1].split('====END====')[0].replace(/\r\n/g, '\n').replace(/^\n/, '').replace(/\n$/, '');
                 await createFile(filename, inferFileType(filename), null, content);
+            } else {
+                setProblem(`Could not read ${filename}: ${out.replace(/^ERROR:\s*/, '').trim() || 'the board sent nothing back.'}`);
             }
         } catch (e) {
             console.error(e);
+            setProblem((e as Error).message);
         } finally {
+            busyRef.current = false;
             setIsLoading(false);
         }
     };
@@ -114,7 +172,7 @@ except Exception as e:
                         variant="secondary"
                         icon={<RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} />}
                         onClick={fetchFiles}
-                        disabled={!isConnected || isLoading}
+                        disabled={!canTalkToBoard || isLoading}
                         className="min-h-10 rounded-[16px] px-4 py-2 text-sm"
                     >
                         Refresh
@@ -150,13 +208,36 @@ except Exception as e:
                     <div className="ui-quiet-surface rounded-[18px] px-4 py-5 text-sm text-[var(--ui-color-text-muted)]">
                         Device files are available on MicroPython workflows only.
                     </div>
-                ) : isLoading ? (
+                ) : (
+                <>
+                {problem && !isLoading ? (
+                    <div role="alert" className="ui-quiet-surface mb-4 rounded-[18px] px-4 py-4 text-sm text-[var(--ui-color-text-muted)]">
+                        {problem}
+                    </div>
+                ) : null}
+                {isLoading ? (
                     <div className="space-y-3">
                         {[0, 1, 2].map((item) => (
                             <div key={item} className="ui-elevated-surface rounded-[18px] px-4 py-4 animate-pulse">
                                 <div className="h-4 w-32 rounded-full bg-[color:var(--ui-border-strong)]" />
                             </div>
                         ))}
+                    </div>
+                ) : files === null ? (
+                    <div className="ui-quiet-surface rounded-[18px] px-4 py-5 text-sm text-[var(--ui-color-text-muted)]">
+                        <p className="leading-5">
+                            Looking at the files on the board stops the program running on it for a moment. The board
+                            restarts afterwards and runs main.py again.
+                        </p>
+                        <Button
+                            variant="secondary"
+                            icon={<File size={14} />}
+                            onClick={fetchFiles}
+                            disabled={!canTalkToBoard}
+                            className="mt-3 min-h-10 w-full rounded-[14px] px-4 py-2 text-sm"
+                        >
+                            Show files on the board
+                        </Button>
                     </div>
                 ) : files.length === 0 ? (
                     <div className="ui-quiet-surface rounded-[18px] px-4 py-5 text-sm text-[var(--ui-color-text-muted)]">
@@ -183,6 +264,7 @@ except Exception as e:
                                         variant="secondary"
                                         icon={<Download size={14} />}
                                         onClick={() => handleReadFile(file.name)}
+                                        disabled={!canTalkToBoard}
                                         className="min-h-10 rounded-[16px] px-4 py-2 text-sm"
                                     >
                                         Import
@@ -190,7 +272,12 @@ except Exception as e:
                                 ) : null}
                             </div>
                         ))}
+                        <p className="px-1 text-xs leading-5 text-[var(--ui-color-text-soft)]">
+                            Refresh and Import pause your program, then restart the board so it runs main.py again.
+                        </p>
                     </div>
+                )}
+                </>
                 )}
             </div>
         </motion.div>
