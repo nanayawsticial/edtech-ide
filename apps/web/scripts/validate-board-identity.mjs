@@ -9,7 +9,7 @@ import { createTsModuleLoader } from './ts-module-loader.mjs';
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const srcRoot = path.resolve(scriptDir, '..', 'src');
 const loader = createTsModuleLoader(srcRoot);
-const { describeUsbBoard, parseMicroPythonBanner, micropythonBoardMatches } = loader.loadModule(
+const { describeUsbBoard, portPickerLabel, parseMicroPythonBanner, micropythonBoardMatches } = loader.loadModule(
   path.join(srcRoot, 'lib', 'serial', 'boardIdentity.ts'),
 );
 
@@ -23,6 +23,19 @@ assert.match(describeUsbBoard({ usbVendorId: 0x1a86, usbProductId: 0x7523 }).nam
 assert.equal(describeUsbBoard({ usbVendorId: 0x303a, usbProductId: 0x1001 }).family, 'esp');
 assert.equal(describeUsbBoard({}).family, null);
 assert.match(describeUsbBoard({}).name, /Bluetooth/);
+
+// Port picker lines: the board, not Windows' name for its USB chip (and no doubled "(COM40)").
+const cp210x = { path: 'COM40', label: 'Silicon Labs CP210x USB to UART Bridge (COM40) (COM40)', usbVendorId: 0x10c4, usbProductId: 0xea60 };
+assert.deepEqual(portPickerLabel(cp210x, 'esp'), { title: 'ESP32 board (CP210x USB chip)', detail: 'COM40 · Silicon Labs CP210x USB to UART Bridge' });
+assert.match(portPickerLabel(cp210x, null).title, /CP210x.*often an ESP32/);
+const pico = { path: 'COM21', label: 'USB Serial Device (COM21)', usbVendorId: 0x2e8a, usbProductId: 0x0005 };
+assert.deepEqual(portPickerLabel(pico, 'raspberry'), { title: 'Raspberry Pi Pico (MicroPython)', detail: 'COM21 · USB Serial Device' });
+const uno = { path: 'COM44', label: 'Arduino Uno (COM44)', usbVendorId: 0x2341, usbProductId: 0x0043 };
+assert.deepEqual(portPickerLabel(uno, 'esp'), { title: 'Arduino Uno', detail: 'COM44 · Arduino Uno' });
+const ch340 = { path: 'COM7', label: 'USB-SERIAL CH340 (COM7)', usbVendorId: 0x1a86, usbProductId: 0x7523 };
+assert.equal(portPickerLabel(ch340, 'arduino').title, 'Arduino board (CH340 USB chip)');
+assert.equal(portPickerLabel(ch340, 'esp').title, 'ESP32 board (CH340 USB chip)');
+assert.deepEqual(portPickerLabel({ path: 'COM32', label: 'COM32' }, 'esp'), { title: 'COM32', detail: 'Serial port (Bluetooth or built in)' });
 assert.equal(describeUsbBoard({ usbVendorId: 0x1234, usbProductId: 0x5678 }).name, 'USB serial device (1234:5678)');
 
 // The banner a real Pico 2 W printed (MicroPython 1.29), whole and still arriving.

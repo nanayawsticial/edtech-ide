@@ -148,7 +148,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     }
     setPortPickerBoard(currentBoard, boardConfig?.family ?? null);
     // ESP boards talk at 115200 (MicroPython, and the usual Serial.begin in an ESP32 sketch).
-    const connection = await webSerial.connect(boardConfig?.family === 'esp' ? MICROPYTHON_BAUD_RATE : undefined);
+    const connection = await webSerial.connect(boardConfig?.family === 'esp' ? MICROPYTHON_BAUD_RATE : undefined, boardConfig?.family ?? null);
     if (connection.connected && boardConfig?.family === 'esp') {
       await webSerial.restartEspBoard();
     }
@@ -309,7 +309,18 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
       return;
     }
 
-    if (!webSerial.isConnected) {
+    // Switching boards in the board menu keeps the connection: still connected to the Uno of the
+    // last project, an ESP32 upload would go to the Uno (and blame the ESP32 for not answering).
+    // (webSerial is this render's copy: isConnected stays true here after disconnect(), hence the flag.)
+    let connected = webSerial.isConnected;
+    const stillConnected = connected ? webSerial.connectedBoard : null;
+    if (stillConnected?.family && boardConfig?.family && stillConnected.family !== boardConfig.family) {
+      webSerial.addMessage('system', `Still connected to the ${stillConnected.name} from before. Disconnecting it so you can pick the ${currentBoard}...`);
+      await webSerial.disconnect();
+      connected = false;
+    }
+
+    if (!connected) {
       // Connect as part of Upload: the browser shows its port list (this click counts as the permission).
       webSerial.addMessage('system', 'Connecting to your board. If a list of ports opens, choose it there (usually a COM port or "USB Serial Device").');
       const connection = await connectBoard();
@@ -398,6 +409,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     }
   }, [
     arduinoCompileScopeLabel,
+    boardConfig?.family,
     boardConfig?.uploadTransport,
     buildArduinoCompilePayload,
     compileStrategy,

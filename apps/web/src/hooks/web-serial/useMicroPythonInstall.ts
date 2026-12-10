@@ -23,19 +23,36 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const SILENT_BOARD_MESSAGE =
   'The board sent nothing back, not even its start-up messages. Try another USB cable (some only charge) and another USB port. If it stays silent, the board may be faulty: try another board.';
 
+/** Pins that decide how an ESP32 starts: wires on them can keep it out of install mode. */
+const STRAPPING_PIN_ADVICE =
+  'If your circuit is connected, something wired to GPIO 0, 2, 12 or 15 may be stopping it: these pins decide how the ESP32 starts. Unplug the wires from those pins, upload, then plug them back (or move them to other pins).';
+
+/** A board that drops off USB while it is written is usually short of power, or on a poor cable. */
+const POWER_ADVICE =
+  'The board dropped off USB while it was being written. This usually means the circuit draws more power than the USB port gives (motors, servos, LED strips, a relay) or the cable is thin or long. Unplug power-hungry parts or the wire to 5V/VIN, use a short data cable or another USB port on the computer, then try again.';
+
 /** Turns esptool errors into what a learner can do about them. `action` is the button to press again. */
-function explainFlashError(message: string, action: string) {
+export function explainFlashError(message: string, action: string) {
   if (/No serial data received/i.test(message)) {
     return SILENT_BOARD_MESSAGE;
   }
-  if (/Failed to connect|Timeout|timed out|sync|Invalid head of packet|Wrong boot mode/i.test(message)) {
-    return `The board did not go into its install mode. Hold down the BOOT button on the board, click ${action} again, and let go of BOOT when the progress starts.`;
+  if (/brownout/i.test(message)) {
+    return POWER_ADVICE;
   }
-  if (/busy|NetworkError|Access denied|in use/i.test(message)) {
+  if (/Access is denied|Access denied|busy|in use|NetworkError|PermissionError/i.test(message)) {
     return 'The board is busy: another program is using it. Close the Arduino IDE, Thonny or other tabs connected to the board, then try again.';
   }
-  if (/lost|disconnect/i.test(message)) {
-    return 'The board was unplugged or stopped answering. Plug it back in, connect again and retry. The board is fine: writing it again fixes it.';
+  if (/Wrong boot mode|boot mode detected/i.test(message)) {
+    return `The board restarted but did not go into its install mode. ${STRAPPING_PIN_ADVICE} Or hold down the BOOT button, click ${action} again, and let go when the progress starts.`;
+  }
+  if (/Failed to connect|Timeout|timed out|sync|Invalid head of packet/i.test(message)) {
+    if (/Writing at|Compressed \d+ bytes/i.test(message)) {
+      return POWER_ADVICE;
+    }
+    return `The board did not go into its install mode. Hold down the BOOT button on the board, click ${action} again, and let go of BOOT when the progress starts. ${STRAPPING_PIN_ADVICE}`;
+  }
+  if (/lost|disconnect|FileNotFoundError|could not open port|does not recognize|ClearCommError|WriteFile failed|device not configured|Serial exception/i.test(message)) {
+    return POWER_ADVICE;
   }
   return `Writing to the board stopped (${message}). Unplug the board, plug it back in and try again.`;
 }
@@ -72,7 +89,30 @@ class TimedClassicReset {
 }
 
 type FlashOutcome = { success: boolean; chip: string | null; log: string };
-type FlashProgressEvent = { phase: 'connecting' | 'writing' | 'done'; percent: number };
+type FlashProgressEvent = { phase: 'connecting' | 'writing' | 'slower' | 'done'; percent: number };
+
+/** The slower writing speed tried when writing at FLASH_BAUD_RATE stops partway. */
+const SAFE_FLASH_BAUD_RATE = 115200;
+
+/**
+ * Opens the port again after writing. The board has just restarted: an ESP32-S3/C3 on its own USB
+ * comes back as a new device and a board with a weak supply can drop off USB for a moment, so a
+ * failed open is tried again for a few seconds before giving up. Never throws: false if not back.
+ */
+async function openWhenBack(port: SerialPort, baudRate: number, limitMs = 8000): Promise<boolean> {
+  const deadline = Date.now() + limitMs;
+  for (;;) {
+    try {
+      await port.open({ baudRate });
+      return true;
+    } catch (error) {
+      // Still open from before: usable as it is.
+      if ((error as Error)?.name === 'InvalidStateError' && port.readable) return true;
+      if (Date.now() > deadline) return false;
+      await sleep(400);
+    }
+  }
+}
 
 function bytesToHex(bytes: Uint8Array) {
   let hex = '';
@@ -123,6 +163,9 @@ export function useMicroPythonInstall({ addMessage, transport }: UseMicroPythonI
       const stopListening = await desktopListen<FlashProgressEvent>('esp32-flash-progress', ({ phase, percent }) => {
         if (phase === 'connecting') {
           addMessage('system', 'Restarting the board into install mode...');
+        } else if (phase === 'slower') {
+          lastReported = -1;
+          addMessage('system', 'Writing stopped partway. Trying once more at a slower, steadier speed...');
         } else if (phase === 'writing') {
           const step = Math.floor(percent / 20) * 20;
           if (step > lastReported) {
@@ -189,9 +232,11 @@ export function useMicroPythonInstall({ addMessage, transport }: UseMicroPythonI
       const desktop = await writeWithDesktopEsptool(job, port);
       if (desktop !== 'unavailable') {
         if (desktop === 'written') {
-          await port.open({ baudRate: MICROPYTHON_BAUD_RATE });
+          // The program is on the board whether or not the port is back yet: never report it as failed.
+          if (await openWhenBack(port, MICROPYTHON_BAUD_RATE)) {
+            await transport.resumeDecodedReadPipeline();
+          }
           portHandedOver = false;
-          await transport.resumeDecodedReadPipeline();
         }
         return desktop === 'written';
       }
@@ -201,84 +246,99 @@ export function useMicroPythonInstall({ addMessage, transport }: UseMicroPythonI
 
       // Up to three rounds of restarts, each with longer timings (RESET_ROUNDS). The board
       // "talked" if any round saw its start-up messages: then it is not faulty, only hard to restart.
-      let espTransport: InstanceType<typeof Transport> | null = null;
-      let loader: InstanceType<typeof ESPLoader> | null = null;
-      let chip = '';
       let boardTalked = false;
-      let lastError: unknown = null;
-      for (let round = 0; round < RESET_ROUNDS.length && !chip; round += 1) {
-        const timing = RESET_ROUNDS[round];
-        if (round > 0) {
-          addMessage('system', `The board did not answer yet. Trying again with slower restarts (${round + 1} of ${RESET_ROUNDS.length})...`);
-        }
-        espTransport = new Transport(port, false);
-        loader = new ESPLoader({
-          transport: espTransport,
-          baudrate: FLASH_BAUD_RATE,
-          romBaudrate: MICROPYTHON_BAUD_RATE,
-          debugLogging: true,
-          terminal: {
-            clean: () => undefined,
-            write: () => undefined,
-            // "bootMode:0x13 ..." means the board printed its start-up line after a restart.
-            writeLine: (line: string) => {
-              if (/bootMode:0x/i.test(line)) boardTalked = true;
+      const connectLoader = async (baudrate: number) => {
+        let lastError: unknown = null;
+        for (let round = 0; round < RESET_ROUNDS.length; round += 1) {
+          const timing = RESET_ROUNDS[round];
+          if (round > 0) {
+            addMessage('system', `The board did not answer yet. Trying again with slower restarts (${round + 1} of ${RESET_ROUNDS.length})...`);
+          }
+          const espTransport = new Transport(port, false);
+          const loader = new ESPLoader({
+            transport: espTransport,
+            baudrate,
+            romBaudrate: MICROPYTHON_BAUD_RATE,
+            debugLogging: true,
+            terminal: {
+              clean: () => undefined,
+              write: () => undefined,
+              // "bootMode:0x13 ..." means the board printed its start-up line after a restart.
+              writeLine: (line: string) => {
+                if (/bootMode:0x/i.test(line)) boardTalked = true;
+              },
             },
-          },
-          resetConstructors: {
-            // esptool-js asks for its two timings (50 and 550 ms); this round's are used instead.
-            // Only reset() is called, so the type is the library's ClassicReset in name only.
-            classicReset: (resetTransport, resetDelay) =>
-              new TimedClassicReset(
-                resetTransport as unknown as SignalTransport,
-                timing.hold,
-                resetDelay > 100 ? timing.release[1] : timing.release[0],
-              ) as unknown as InstanceType<typeof import('esptool-js').ClassicReset>,
-          },
-        });
-        try {
-          chip = await loader.main();
-        } catch (error) {
-          lastError = error;
+            resetConstructors: {
+              // esptool-js asks for its two timings (50 and 550 ms); this round's are used instead.
+              // Only reset() is called, so the type is the library's ClassicReset in name only.
+              classicReset: (resetTransport, resetDelay) =>
+                new TimedClassicReset(
+                  resetTransport as unknown as SignalTransport,
+                  timing.hold,
+                  resetDelay > 100 ? timing.release[1] : timing.release[0],
+                ) as unknown as InstanceType<typeof import('esptool-js').ClassicReset>,
+            },
+          });
+          try {
+            const chip = await loader.main();
+            if (chip) return { chip, loader, espTransport };
+          } catch (error) {
+            lastError = error;
+          }
           await espTransport.disconnect().catch(() => undefined);
         }
-      }
-      if (!chip || !loader || !espTransport) {
         const message = (lastError as Error)?.message || String(lastError);
         throw new Error(boardTalked || !/Failed to connect/i.test(message) ? message : 'No serial data received');
-      }
+      };
+
+      let { chip, loader, espTransport } = await connectLoader(FLASH_BAUD_RATE);
       addMessage('system', `Found the chip: ${chip}.`);
       if (!job.chipFits(chip)) {
         await espTransport.disconnect().catch(() => undefined);
         throw new Error(`WRONG_CHIP:${chip}`);
       }
 
-      addMessage('system', job.eraseAll ? `Erasing the board and writing ${job.what}...` : `Writing ${job.what}...`);
-      let lastReported = -1;
-      await loader.writeFlash({
-        fileArray: [{ data: job.image, address: job.address }],
-        flashMode: 'keep',
-        flashFreq: 'keep',
-        flashSize: job.flashSize,
-        eraseAll: job.eraseAll,
-        compress: true,
-        reportProgress: (_index, written, total) => {
-          const percent = Math.floor((written / total) * 100);
-          const step = Math.floor(percent / 20) * 20;
-          if (step > lastReported) {
-            lastReported = step;
-            addMessage('system', `Writing ${job.what}: ${step}%`);
-          }
-        },
-      });
+      const write = async () => {
+        addMessage('system', job.eraseAll ? `Erasing the board and writing ${job.what}...` : `Writing ${job.what}...`);
+        let lastReported = -1;
+        await loader.writeFlash({
+          fileArray: [{ data: job.image, address: job.address }],
+          flashMode: 'keep',
+          flashFreq: 'keep',
+          flashSize: job.flashSize,
+          eraseAll: job.eraseAll,
+          compress: true,
+          reportProgress: (_index, written, total) => {
+            const percent = Math.floor((written / total) * 100);
+            const step = Math.floor(percent / 20) * 20;
+            if (step > lastReported) {
+              lastReported = step;
+              addMessage('system', `Writing ${job.what}: ${step}%`);
+            }
+          },
+        });
+      };
+      try {
+        await write();
+      } catch (error) {
+        // Writing stopped partway at the fast speed (CH340 chips and thin or long cables drop
+        // bytes at 460800 baud): once more at the speed every board manages.
+        addMessage('system', 'Writing stopped partway. Trying once more at a slower, steadier speed...');
+        addMessage('system', `Upload details: ${(error as Error)?.message || String(error)}`);
+        await espTransport.disconnect().catch(() => undefined);
+        ({ chip, loader, espTransport } = await connectLoader(SAFE_FLASH_BAUD_RATE));
+        await write();
+      }
 
       await loader.after('hard_reset');
       await espTransport.disconnect();
 
-      // Back to the Serial Monitor (the caller starts a fresh connection after this).
-      await port.open({ baudRate: MICROPYTHON_BAUD_RATE });
+      // Back to the Serial Monitor (the caller starts a fresh connection after this). The program
+      // is written either way: a port that does not come back in time is not a failed upload.
+      if (await openWhenBack(port, MICROPYTHON_BAUD_RATE)) {
+        await transport.resumeDecodedReadPipeline();
+      }
       portHandedOver = false;
-      await transport.resumeDecodedReadPipeline();
       return true;
     } catch (error) {
       const message = (error as Error)?.message || String(error);
