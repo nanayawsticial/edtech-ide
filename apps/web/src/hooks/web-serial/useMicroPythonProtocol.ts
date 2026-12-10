@@ -145,8 +145,11 @@ export function useMicroPythonProtocol({ addMessage, transport }: UseMicroPython
     await transport.writeBytes(new Uint8Array([CTRL_D]));
   }, [transport]);
 
-  /** Runs code in the raw REPL and resolves with what it printed; rejects with the error line if it failed. */
-  const runMicroPythonCommand = useCallback(async (code: string, timeoutMs: number = 8000): Promise<string> => {
+  /** Commands wait for the one before: two at once (the Device panel listing files during an
+   * upload) mixed their bytes on the wire and their replies in outputCaptureRef. */
+  const commandChainRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  const runCommandNow = useCallback(async (code: string, timeoutMs: number): Promise<string> => {
     if (!transport.portRef.current) {
       throw new Error('Board not connected.');
     }
@@ -193,6 +196,13 @@ export function useMicroPythonProtocol({ addMessage, transport }: UseMicroPython
       }
     });
   }, [transport, writeCode]);
+
+  /** Runs code in the raw REPL and resolves with what it printed; rejects with the error line if it failed. */
+  const runMicroPythonCommand = useCallback((code: string, timeoutMs: number = 8000): Promise<string> => {
+    const run = commandChainRef.current.then(() => runCommandNow(code, timeoutMs));
+    commandChainRef.current = run.catch(() => undefined);
+    return run;
+  }, [runCommandNow]);
 
   return {
     executeMicroPythonRaw,

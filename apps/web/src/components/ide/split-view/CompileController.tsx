@@ -267,6 +267,12 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     }
     if (machine) {
       webSerial.nameConnectedBoard(machine.replace(/ with .*$/, ''));
+      // A different kind of board altogether (an ESP32 for a Pico project, which a CP210x chip does
+      // not reveal until MicroPython answers): stop before writing anything to it.
+      const machineFamily = /esp32|esp8266/i.test(machine) ? 'esp' : /pico|rp2040|rp2350/i.test(machine) ? 'raspberry' : null;
+      if (machineFamily && boardConfig?.family && machineFamily !== boardConfig.family) {
+        throw new Error(`WRONG_BOARD:${machine.replace(/ with .*$/, '')}`);
+      }
       if (micropythonBoardMatches(machine, currentBoard) === false) {
         reportWrongBoard(machine.replace(/ with .*$/, ''));
       }
@@ -295,7 +301,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
       webSerial.addMessage('system', 'Running the program from the synced project...');
       await webSerial.executeMicroPythonRaw(sourceCode);
     }
-  }, [currentBoard, micropythonProjectDirectories, micropythonProjectFiles, reportWrongBoard, sourceCode, webSerial]);
+  }, [boardConfig?.family, currentBoard, micropythonProjectDirectories, micropythonProjectFiles, reportWrongBoard, sourceCode, webSerial]);
 
   const handleUploadToBoard = useCallback(async () => {
     openBlockTerminalTab('build');
@@ -348,6 +354,13 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
       try {
         await syncMicroPythonProjectToDevice();
       } catch (error) {
+        const wrongBoard = /^WRONG_BOARD:(.*)$/.exec((error as Error).message);
+        if (wrongBoard) {
+          reportWrongBoard(wrongBoard[1]);
+          webSerial.addMessage('error', `Upload stopped before anything was saved on the ${wrongBoard[1]}. It is disconnected now: click Upload again and pick the ${currentBoard}.`);
+          await webSerial.disconnect();
+          return;
+        }
         webSerial.addMessage('error', `Upload failed: ${(error as Error).message}`);
         if (picoFirmwareFor(currentBoard) && /did not answer/i.test((error as Error).message)) {
           usePicoInstallStore.getState().openDialog('no-answer');
@@ -417,6 +430,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
     micropythonProjectFiles.length,
     openBlockTerminalTab,
     reportUnsupportedBoardAction,
+    reportWrongBoard,
     sketchHasOneProgram,
     supportsDeviceFiles,
     syncMicroPythonProjectToDevice,
