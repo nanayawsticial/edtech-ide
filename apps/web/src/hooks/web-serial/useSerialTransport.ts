@@ -1,8 +1,9 @@
-﻿import { useCallback, useEffect, useRef, useState } from 'react';
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import type { SerialChunkListener, SerialMessageSink, SerialPartialLineSink } from './types';
 import { BOARD_USB_VENDOR_IDS, isBoardUsbVendor } from '@/lib/serial/boardUsbIds';
-import { describeUsbBoard, type UsbBoardDescription } from '@/lib/serial/boardIdentity';
+import { describeUsbBoard, type UsbBoardDescription, type UsbBoardFamily } from '@/lib/serial/boardIdentity';
+import { createTroubleWatcher } from '@/lib/serial/boardTroubleHints';
 
 export type ConnectResult =
   | { connected: true; board: UsbBoardDescription }
@@ -32,8 +33,11 @@ export interface SerialTransportController {
   keepReadingRef: MutableRefObject<boolean>;
   pipeAbortControllerRef: MutableRefObject<AbortController | null>;
   pipeToPromiseRef: MutableRefObject<Promise<void> | null>;
-  /** Asks the learner to pick a port and opens it. On failure, `problem` says what to do. */
-  connect: (baudRate?: number) => Promise<ConnectResult>;
+  /**
+   * Asks the learner to pick a port and opens it. On failure, `problem` says what to do. With
+   * `family`, a board used before is only reused when it can be that kind of board.
+   */
+  connect: (baudRate?: number, family?: UsbBoardFamily | null) => Promise<ConnectResult>;
   disconnect: () => Promise<void>;
   setBaudRate: (baudRate: number) => Promise<void>;
   /** Sends a line typed in the Serial Monitor, followed by `lineEnding` (a newline unless chosen otherwise). */
@@ -82,6 +86,10 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
   const showAllPortsNextRef = useRef(false);
   /** While true, what the board sends goes to the chunk listener only, not the Serial Monitor. */
   const quietRef = useRef(false);
+  /** Bumped by Connect and Disconnect: a wait for an unplugged board to come back then stops. */
+  const reconnectTokenRef = useRef(0);
+  /** Explains a power dip, crash or boot loop the board reports in its output. */
+  const troubleWatcherRef = useRef(createTroubleWatcher());
 
   const readLoop = useCallback(async () => {
     let lineBuffer = '';
@@ -117,6 +125,8 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
         lines.forEach((line) => {
           if (line.trim() !== '' || line === '\r') {
             addMessage('app', line.replace(/\r$/, ''));
+            const hint = troubleWatcherRef.current(line);
+            if (hint) addMessage('system', hint.text);
           }
         });
 
@@ -222,8 +232,14 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
   }, []);
 
   /** A board picked before reconnects straight away; otherwise the browser shows its port list. */
-  const chooseBoardPort = useCallback(async () => {
-    const remembered = (await navigator.serial.getPorts()).filter((port) => isBoardUsbVendor(port.getInfo().usbVendorId));
+  const chooseBoardPort = useCallback(async (family?: UsbBoardFamily | null) => {
+    // An Uno used for the last project is not reused for an ESP32 project: the list opens instead.
+    const remembered = (await navigator.serial.getPorts()).filter((port) => {
+      const info = port.getInfo();
+      if (!isBoardUsbVendor(info.usbVendorId)) return false;
+      const kind = describeUsbBoard(info).family;
+      return !family || !kind || kind === family;
+    });
     if (remembered.length === 1) {
       return remembered[0];
     }
@@ -235,7 +251,7 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
     );
   }, []);
 
-  const connect = useCallback(async (requestedBaudRate?: number): Promise<ConnectResult> => {
+  const connect = useCallback(async (requestedBaudRate?: number, family?: UsbBoardFamily | null): Promise<ConnectResult> => {
     const fail = (problem: string, extra: { cancelled?: boolean; installMode?: boolean } = {}): ConnectResult => {
       addMessage('error', problem);
       return { connected: false, problem, ...extra };
@@ -246,10 +262,11 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
     }
 
     const nextBaudRate = normalizeBaudRate(requestedBaudRate ?? baudRateRef.current);
+    reconnectTokenRef.current += 1;
 
     const askedAt = Date.now();
     try {
-      const port = await chooseBoardPort();
+      const port = await chooseBoardPort(family);
       await port.open({ baudRate: nextBaudRate });
 
       portRef.current = port;
@@ -289,14 +306,15 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
 
   const disconnect = useCallback(async () => {
     keepReadingRef.current = false;
+    reconnectTokenRef.current += 1;
 
     try {
       await pauseDecodedReadPipeline();
 
-      if (portRef.current) {
-        await portRef.current.close();
-        portRef.current = null;
-      }
+      const port = portRef.current;
+      portRef.current = null;
+      // Already closed (an uploader handed it back closed, or the board is gone): nothing to undo.
+      await port?.close().catch(() => undefined);
 
       setIsConnected(false);
       setConnectedBoard(null);
@@ -390,6 +408,9 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
       if (!portRef.current || fromAnotherPort) {
         return;
       }
+      const lostPort = portRef.current;
+      // False while an upload or install has the port: the uploader reports what went wrong.
+      const wasMonitoring = keepReadingRef.current;
       setIsConnected(false);
       setConnectedBoard(null);
       keepReadingRef.current = false;
@@ -399,7 +420,57 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
       textDecoderRef.current = null;
       pipeAbortControllerRef.current = null;
       pipeToPromiseRef.current = null;
-      addMessage('error', 'The board was disconnected. Check the USB cable, then connect again.');
+      if (!wasMonitoring) {
+        addMessage('error', 'The board was disconnected. Check the USB cable, then connect again.');
+        return;
+      }
+      // Boards often drop off USB for a moment and come straight back: a power dip when a motor or
+      // Wi-Fi starts, or an ESP32-S3/C3 restarting on its own USB. Wait for it, then carry on.
+      addMessage('system', 'The board dropped off USB. Waiting a few seconds for it to come back...');
+      void waitForBoardToReturn(lostPort, baudRateRef.current);
+    };
+
+    const waitForBoardToReturn = async (lostPort: SerialPort, baud: number) => {
+      const token = (reconnectTokenRef.current += 1);
+      const stillWanted = () => token === reconnectTokenRef.current && !portRef.current;
+      const lostPath = (lostPort as unknown as { nativePath?: string }).nativePath;
+      const lostInfo = lostPort.getInfo();
+      const deadline = Date.now() + 12000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        if (!stillWanted()) return;
+        const ports = await navigator.serial.getPorts().catch(() => [] as SerialPort[]);
+        const sameBoard = ports.filter((port) => {
+          if (port === lostPort) return true;
+          if (lostPath) return (port as unknown as { nativePath?: string }).nativePath === lostPath;
+          const info = port.getInfo();
+          return info.usbVendorId === lostInfo.usbVendorId && info.usbProductId === lostInfo.usbProductId && !port.readable;
+        });
+        // Two boards of the same kind: no way to tell which one came back, so let the learner pick.
+        if (sameBoard.length !== 1) continue;
+        const port = sameBoard[0];
+        try {
+          await port.open({ baudRate: baud });
+        } catch {
+          continue; // Listed a moment before it can be opened.
+        }
+        if (!stillWanted()) {
+          await port.close().catch(() => undefined);
+          return;
+        }
+        portRef.current = port;
+        setIsConnected(true);
+        await resumeDecodedReadPipeline();
+        const board = describeUsbBoard(port.getInfo());
+        setConnectedBoard(board);
+        addMessage('system', `Reconnected: ${board.name}. It restarted, so its program started again from the beginning.`);
+        return;
+      }
+      if (!stillWanted()) return;
+      addMessage(
+        'error',
+        'The board was disconnected and did not come back. Check the USB cable, then connect again. If this keeps happening once your circuit is connected, the circuit may draw more power than USB gives (motors, servos, LED strips, a relay): power those parts separately, or try a short data cable or another USB port.',
+      );
     };
 
     if (typeof navigator !== 'undefined' && 'serial' in navigator) {
@@ -410,8 +481,9 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
       if (typeof navigator !== 'undefined' && 'serial' in navigator) {
         navigator.serial.removeEventListener('disconnect', handleDisconnect);
       }
+      reconnectTokenRef.current += 1;
     };
-  }, [addMessage]);
+  }, [addMessage, resumeDecodedReadPipeline]);
 
   const restartEspBoard = useCallback(async () => {
     const port = portRef.current as (SerialPort & {
@@ -453,30 +525,34 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
     }
   }, []);
 
-  return {
-    isConnected,
-    connectedBoard,
-    nameConnectedBoard,
-    setBoardOutputQuiet,
-    baudRate,
-    portRef,
-    readerRef,
-    writerRef,
-    textDecoderRef,
-    baudRateRef,
-    keepReadingRef,
-    pipeAbortControllerRef,
-    pipeToPromiseRef,
-    connect,
-    disconnect,
-    setBaudRate,
-    writeText,
-    writeBytes,
-    setChunkListener,
-    pauseDecodedReadPipeline,
-    resumeDecodedReadPipeline,
-    reopenPort,
-    restartEspBoard,
-    resetBoard,
-  };
+  // One object for as long as nothing in it changes. A new object every render made everything
+  // built on it change every render too: the Device panel's file list then asked the board again
+  // after every line the Serial Monitor showed, and each answer was another line (a loop that
+  // flooded the board and the monitor).
+  return useMemo(() => ({
+    isConnected,
+    connectedBoard,
+    nameConnectedBoard,
+    setBoardOutputQuiet,
+    baudRate,
+    portRef,
+    readerRef,
+    writerRef,
+    textDecoderRef,
+    baudRateRef,
+    keepReadingRef,
+    pipeAbortControllerRef,
+    pipeToPromiseRef,
+    connect,
+    disconnect,
+    setBaudRate,
+    writeText,
+    writeBytes,
+    setChunkListener,
+    pauseDecodedReadPipeline,
+    resumeDecodedReadPipeline,
+    reopenPort,
+    restartEspBoard,
+    resetBoard,
+  }), [isConnected, connectedBoard, nameConnectedBoard, setBoardOutputQuiet, baudRate, connect, disconnect, setBaudRate, writeText, writeBytes, setChunkListener, pauseDecodedReadPipeline, resumeDecodedReadPipeline, reopenPort, restartEspBoard, resetBoard]);
 }

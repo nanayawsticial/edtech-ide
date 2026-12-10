@@ -15,6 +15,7 @@
  */
 import { desktopErrorMessage, desktopInvoke, desktopListen } from './runtime';
 import { isBoardUsbVendor } from '@/lib/serial/boardUsbIds';
+import { portPickerLabel, type UsbBoardFamily } from '@/lib/serial/boardIdentity';
 
 type NativePortInfo = {
   path: string;
@@ -163,16 +164,34 @@ class DesktopSerialPort extends EventTarget {
 }
 
 class DesktopSerial extends EventTarget {
+  /** The ports picked since the app started, by name (COM9), as Chrome remembers the boards it was allowed. */
+  private readonly picked = new Map<string, NativePortInfo>();
+
+  private wrap(info: NativePortInfo) {
+    return new DesktopSerialPort(info, () => this.dispatchEvent(new Event('disconnect')));
+  }
+
   async requestPort(options?: { filters?: Array<{ usbVendorId?: number }> }) {
     // With filters (as the app passes them), boards come first and other ports wait behind a button.
     const boardsFirst = Boolean(options?.filters?.length);
     const info = (boardsFirst ? await onlyBoardPort() : null) ?? (await choosePort(boardsFirst));
-    return new DesktopSerialPort(info, () => this.dispatchEvent(new Event('disconnect')));
+    this.picked.set(info.path, info);
+    return this.wrap(info);
   }
 
+  /**
+   * Ports picked before that are plugged in now, as in Chrome. Connect then goes straight back to
+   * the same board, and a board that dropped off USB for a moment can be reconnected by itself.
+   * Not remembered between sessions.
+   */
   async getPorts() {
-    // Ports are not remembered between sessions; every connection goes through requestPort().
-    return [];
+    if (this.picked.size === 0) return [];
+    try {
+      const present = await desktopInvoke<NativePortInfo[]>('serial_list');
+      return present.filter((port) => this.picked.has(port.path)).map((port) => this.wrap(port));
+    } catch {
+      return [];
+    }
   }
 }
 
@@ -200,6 +219,12 @@ async function onlyBoardPort(): Promise<NativePortInfo | null> {
   } catch {
     return null;
   }
+}
+
+/** The project's board family, which settles whether a CP210x or CH340 chip is an ESP32 or an Uno copy. */
+function pickerFamily(): UsbBoardFamily | null {
+  const family = pickerBoard?.family;
+  return family === 'arduino' || family === 'esp' || family === 'raspberry' ? family : null;
 }
 
 function boardHelp(): string {
@@ -302,7 +327,26 @@ function choosePort(boardsFirst: boolean): Promise<NativePortInfo> {
     };
 
     /** Redraws the list when what is plugged in changed (or when asked), keeping focus otherwise. */
+    let rendering = false;
+    let forceAgain = false;
     const render = async (force = false) => {
+      // A slow look (Windows busy with a board that keeps reconnecting) never piles up more looks.
+      if (rendering) {
+        if (force) forceAgain = true;
+        return;
+      }
+      rendering = true;
+      try {
+        await renderOnce(force);
+        while (forceAgain && !closed) {
+          forceAgain = false;
+          await renderOnce(true);
+        }
+      } finally {
+        rendering = false;
+      }
+    };
+    const renderOnce = async (force: boolean) => {
       let ports: NativePortInfo[] = [];
       let drives: Uf2DriveInfo[] = [];
       try {
@@ -348,7 +392,11 @@ function choosePort(boardsFirst: boolean): Promise<NativePortInfo> {
         }
       }
       for (const port of shown) {
-        addOption(port.label || port.path, port.label && port.label !== port.path ? port.path : 'Serial port', () => finish(port));
+        const { title, detail } = portPickerLabel(
+          { path: port.path, label: port.label, usbVendorId: port.usbVendorId ?? undefined, usbProductId: port.usbProductId ?? undefined },
+          pickerFamily(),
+        );
+        addOption(title, detail, () => finish(port));
       }
       if (!showOtherPorts && otherPorts.length > 0) {
         addOption(`Show other ports (${otherPorts.length})`, 'Bluetooth and built-in ports. Use this if your board is not listed above.', () => {

@@ -19,6 +19,14 @@ interface UseMicroPythonProtocolOptions {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Code goes to the raw REPL in pieces of this size, with a short gap between them (as Espressif's
+ * and MicroPython's own mpremote do). ESP32 boards talk through a USB-serial chip with a small
+ * receive buffer: a long file sent in one go overflows it, bytes go missing and the save fails.
+ */
+const RAW_REPL_PIECE = 256;
+const RAW_REPL_GAP_MS = 10;
+
 // These read the open port (a ref), not React's isConnected, so they work straight after connect()
 // in the same click, before the next render.
 export function useMicroPythonProtocol({ addMessage, transport }: UseMicroPythonProtocolOptions) {
@@ -67,6 +75,15 @@ export function useMicroPythonProtocol({ addMessage, transport }: UseMicroPython
     };
   }, [handleIncomingChunk, transport]);
 
+  /** Sends code typed into the raw REPL, in pieces the board can keep up with. */
+  const writeCode = useCallback(async (code: string) => {
+    const bytes = new TextEncoder().encode(code);
+    for (let offset = 0; offset < bytes.length; offset += RAW_REPL_PIECE) {
+      await transport.writeBytes(bytes.subarray(offset, offset + RAW_REPL_PIECE));
+      if (offset + RAW_REPL_PIECE < bytes.length) await sleep(RAW_REPL_GAP_MS);
+    }
+  }, [transport]);
+
   const executeMicroPythonRaw = useCallback(async (code: string) => {
     if (!transport.portRef.current) {
       addMessage('error', 'Cannot execute: Board not connected.');
@@ -81,8 +98,7 @@ export function useMicroPythonProtocol({ addMessage, transport }: UseMicroPython
       await transport.writeBytes(new Uint8Array([CTRL_A]));
       await sleep(50);
 
-      const encoder = new TextEncoder();
-      await transport.writeBytes(encoder.encode(code));
+      await writeCode(code);
       await transport.writeBytes(new Uint8Array([CTRL_D]));
       transport.setBoardOutputQuiet(false); // from here on it is the program's output
       await sleep(100);
@@ -91,7 +107,7 @@ export function useMicroPythonProtocol({ addMessage, transport }: UseMicroPython
       transport.setBoardOutputQuiet(false);
       addMessage('error', `Execution failed: ${(error as Error).message}`);
     }
-  }, [addMessage, transport]);
+  }, [addMessage, transport, writeCode]);
 
   /**
    * Asks a board at the ">>>" prompt to print its banner (Ctrl-B does that) and reads which board
@@ -167,8 +183,7 @@ export function useMicroPythonProtocol({ addMessage, transport }: UseMicroPython
         await transport.writeBytes(new Uint8Array([CTRL_A]));
         await sleep(50);
 
-        const encoder = new TextEncoder();
-        await transport.writeBytes(encoder.encode(code));
+        await writeCode(code);
         await transport.writeBytes(new Uint8Array([CTRL_D]));
       } catch (error) {
         clearTimeout(timeoutId);
@@ -177,7 +192,7 @@ export function useMicroPythonProtocol({ addMessage, transport }: UseMicroPython
         reject(error);
       }
     });
-  }, [transport]);
+  }, [transport, writeCode]);
 
   return {
     executeMicroPythonRaw,

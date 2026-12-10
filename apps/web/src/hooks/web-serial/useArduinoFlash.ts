@@ -162,6 +162,7 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
 
       const attempts = STK500_BOARDS[board] ?? STK500_BOARDS['Arduino Uno'];
       let lastError: Error | null = null;
+      let uploaded = false;
 
       setIsFlashing(true);
       addMessage('system', `Uploading to the ${board}...`);
@@ -175,6 +176,7 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
             }
             await flashOnce(hexData, settings);
             addMessage('system', 'Upload complete. The board is restarting with your program.');
+            uploaded = true;
             return true;
           } catch (error) {
             lastError = error as Error;
@@ -191,6 +193,21 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
           if (transport.portRef.current) {
             await transport.reopenPort(transport.baudRateRef.current);
             await transport.resumeDecodedReadPipeline();
+            if (uploaded) {
+              // The program starts the moment the upload ends, while the port is still at the upload
+              // speed: what setup() prints first arrives garbled or not at all. Restart it now that
+              // the monitor listens at the right speed, as the Arduino IDE's Serial Monitor does.
+              const port = transport.portRef.current as SerialPort & {
+                setSignals?: (signals: { dataTerminalReady: boolean; requestToSend: boolean }) => Promise<void>;
+              };
+              try {
+                await port.setSignals?.({ dataTerminalReady: false, requestToSend: false });
+                await sleep(100);
+                await port.setSignals?.({ dataTerminalReady: true, requestToSend: true });
+              } catch {
+                // The program still runs; only its first lines may be missing.
+              }
+            }
           }
         } catch {
           addMessage('error', 'The Serial Monitor could not reconnect after the upload. Click Connect to open it again.');

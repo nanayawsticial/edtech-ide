@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::path::BaseDirectory;
@@ -438,12 +438,43 @@ struct DriveSpace {
     free_bytes: u64,
 }
 
+/// Drive roots on this computer's own disks and USB drives ("C:\", "I:\"). Network drives, CD
+/// drives and letters with nothing behind them are left out: asking an offline network drive
+/// anything can take half a minute, which froze the app while it looked for a Pico.
+fn local_drive_roots() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetLogicalDrives() -> u32;
+            fn GetDriveTypeW(root_path_name: *const u16) -> u32;
+        }
+        const DRIVE_REMOVABLE: u32 = 2;
+        const DRIVE_FIXED: u32 = 3;
+        // SAFETY: plain Win32 calls; the path is a NUL-terminated UTF-16 string that outlives the call.
+        let mask = unsafe { GetLogicalDrives() };
+        (2..26u32)
+            .filter(|bit| mask & (1 << bit) != 0)
+            .map(|bit| format!("{}:\\", (b'A' + bit as u8) as char))
+            .filter(|root| {
+                let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
+                let kind = unsafe { GetDriveTypeW(wide.as_ptr()) };
+                kind == DRIVE_REMOVABLE || kind == DRIVE_FIXED
+            })
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
 /// The computer's drives and their free space, so Preferences can suggest one with room.
-#[tauri::command]
+#[tauri::command(async)]
 fn drives_list() -> Vec<DriveSpace> {
-    (b'C'..=b'Z')
-        .filter_map(|letter| {
-            let root = format!("{}:\\", letter as char);
+    local_drive_roots()
+        .into_iter()
+        .filter_map(|root| {
             let free = fs2::available_space(Path::new(&root)).ok()?;
             Some(DriveSpace { path: root, free_bytes: free })
         })
@@ -746,7 +777,7 @@ struct FlashJob<'a> {
 }
 
 fn flash_blocking(app: &AppHandle, job: &FlashJob) -> Result<FlashOutcome, String> {
-    let FlashJob { path, image_hex, address, chip: chip_name, erase_all, flash_size } = *job;
+    let FlashJob { path, image_hex, chip: chip_name, flash_size, .. } = *job;
     if !matches!(chip_name, "esp32" | "esp8266") || !matches!(flash_size, "keep" | "detect") {
         return Err("Unsupported board for this upload.".into());
     }
@@ -770,9 +801,53 @@ fn flash_blocking(app: &AppHandle, job: &FlashJob) -> Result<FlashOutcome, Strin
     fs::write(&file, &image).map_err(|error| format!("Could not prepare the upload: {error}"))?;
 
     let _ = app.emit("esp32-flash-progress", FlashProgress { phase: "connecting".into(), percent: 0 });
-    let mut command = Command::new(&esptool);
+    let outcome = match run_esptool(app, &esptool, job, &file, "460800") {
+        // Writing stopped partway at the fast speed. CH340 chips and long or thin cables drop bytes
+        // at 460800 baud, and a board whose USB dropped for a moment (power dip) comes back on the
+        // same port: one more go at 115200, the speed every board manages, fixes most of these.
+        Ok(first) if !first.success && first.chip.is_some() && !first.log.contains("This chip is") => {
+            let _ = app.emit("esp32-flash-progress", FlashProgress { phase: "slower".into(), percent: 0 });
+            wait_for_port(path, Duration::from_secs(8));
+            match run_esptool(app, &esptool, job, &file, "115200") {
+                Ok(mut retry) => {
+                    retry.log = format!("{}\n--- second try at 115200 baud ---\n{}", first.log, retry.log);
+                    if retry.chip.is_none() {
+                        retry.chip = first.chip;
+                    }
+                    Ok(retry)
+                }
+                Err(_) => Ok(first),
+            }
+        }
+        other => other,
+    };
+    let _ = fs::remove_file(&file);
+    let _ = app.emit("esp32-flash-progress", FlashProgress { phase: "done".into(), percent: 100 });
+    outcome
+}
+
+/// Waits (up to `limit`) until `path` is listed again, for a board that dropped off USB for a moment.
+fn wait_for_port(path: &str, limit: Duration) {
+    let deadline = Instant::now() + limit;
+    while Instant::now() < deadline {
+        let listed = serialport::available_ports()
+            .map(|ports| ports.iter().any(|port| port.port_name == path))
+            .unwrap_or(false);
+        if listed {
+            // Windows lists the port a moment before it can be opened.
+            std::thread::sleep(Duration::from_millis(400));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// One esptool run at `baud`, writing `file`. Progress goes out as esp32-flash-progress events.
+fn run_esptool(app: &AppHandle, esptool: &Path, job: &FlashJob, file: &Path, baud: &str) -> Result<FlashOutcome, String> {
+    let FlashJob { path, address, chip: chip_name, erase_all, flash_size, .. } = *job;
+    let mut command = Command::new(esptool);
     command
-        .args(["--chip", chip_name, "--port", path, "--baud", "460800"])
+        .args(["--chip", chip_name, "--port", path, "--baud", baud])
         .args(["--before", "default-reset", "--after", "hard-reset", "--connect-attempts", "10"])
         .args(["write-flash", "-z", "--flash-mode", "keep", "--flash-freq", "keep", "--flash-size", flash_size]);
     if erase_all {
@@ -843,8 +918,6 @@ fn flash_blocking(app: &AppHandle, job: &FlashJob) -> Result<FlashOutcome, Strin
             log.push_str(&text);
         }
     }
-    let _ = fs::remove_file(&file);
-    let _ = app.emit("esp32-flash-progress", FlashProgress { phase: "done".into(), percent: 100 });
     Ok(FlashOutcome { success: status.success(), chip, log })
 }
 
@@ -893,13 +966,14 @@ struct Uf2Drive {
     board_id: String,
 }
 
-/// Drives with INFO_UF2.TXT: a Pico (or another UF2 board) waiting in install mode.
-#[tauri::command]
+/// Drives with INFO_UF2.TXT: a Pico (or another UF2 board) waiting in install mode. Runs off the
+/// app's main thread (the port picker asks every 1.5 s): a slow drive must never freeze the window.
+#[tauri::command(async)]
 fn uf2_drives() -> Vec<Uf2Drive> {
-    (b'C'..=b'Z')
-        .filter_map(|letter| {
-            let root = format!("{}:\\", letter as char);
-            // Skips letters with no drive (or a card reader with no card) before reading a file.
+    local_drive_roots()
+        .into_iter()
+        .filter_map(|root| {
+            // Skips a card reader with no card before reading a file.
             fs2::available_space(Path::new(&root)).ok()?;
             let info = fs::read_to_string(Path::new(&root).join("INFO_UF2.TXT")).ok()?;
             let field = |name: &str| {
@@ -1059,7 +1133,7 @@ struct SerialClosed {
     reason: String,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn serial_list() -> Result<Vec<PortInfo>, String> {
     let ports = serialport::available_ports().map_err(|error| error.to_string())?;
     Ok(ports
@@ -1070,7 +1144,15 @@ fn serial_list() -> Result<Vec<PortInfo>, String> {
                     .product
                     .clone()
                     .filter(|product| !product.trim().is_empty())
-                    .map(|product| format!("{} ({})", product.trim(), port.port_name))
+                    // Windows' names often end in the port already ("Arduino Uno (COM44)").
+                    .map(|product| {
+                        let product = product.trim();
+                        if product.contains(&port.port_name) {
+                            product.to_string()
+                        } else {
+                            format!("{} ({})", product, port.port_name)
+                        }
+                    })
                     .unwrap_or_else(|| port.port_name.clone());
                 PortInfo {
                     path: port.port_name,
@@ -1096,7 +1178,7 @@ fn lock_ports(state: &SerialState) -> Result<std::sync::MutexGuard<'_, HashMap<u
         .map_err(|_| "Serial port state is unavailable.".to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn serial_open(
     app: AppHandle,
     state: State<'_, SerialState>,
@@ -1128,40 +1210,85 @@ fn serial_open(
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = stop.clone();
     let events = app.clone();
+    let thread_path = path.clone();
 
     // Reader thread: forwards bytes to the web side until the port is closed or fails.
+    //
+    // Bytes are sent in batches, at most about 60 a second: a board printing in a tight loop
+    // otherwise sent thousands of tiny events a second, which froze the app's window. A batch goes
+    // out as soon as the board pauses, so typing at a prompt still feels instant.
     let reader_thread = std::thread::spawn(move || {
         let mut buffer = [0u8; 4096];
-        while !thread_stop.load(Ordering::SeqCst) {
+        let mut pending: Vec<u8> = Vec::new();
+        let mut pending_since: Option<Instant> = None;
+        // Reads that come back at once with nothing, over and over: some USB serial drivers report
+        // an unplugged board this way instead of with an error, which spun this thread at full speed.
+        let mut empty_quick_reads = 0u32;
+        let failure: Option<String> = loop {
+            if thread_stop.load(Ordering::SeqCst) {
+                break None;
+            }
+            let started = Instant::now();
+            let mut board_paused = false;
             match reader.read(&mut buffer) {
-                Ok(0) => {}
-                Ok(count) => {
-                    let _ = events.emit(
-                        "serial-data",
-                        SerialData {
-                            id,
-                            data: buffer[..count].to_vec(),
-                        },
-                    );
+                Ok(count) if count > 0 => {
+                    empty_quick_reads = 0;
+                    pending.extend_from_slice(&buffer[..count]);
+                    pending_since.get_or_insert(started);
                 }
+                Ok(_) => board_paused = true,
                 Err(error)
                     if matches!(
                         error.kind(),
                         std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
-                    ) => {}
-                Err(error) => {
-                    if !thread_stop.load(Ordering::SeqCst) {
-                        let _ = events.emit(
-                            "serial-closed",
-                            SerialClosed {
-                                id,
-                                reason: error.to_string(),
-                            },
-                        );
+                    ) =>
+                {
+                    board_paused = true
+                }
+                Err(error) => break Some(error.to_string()),
+            }
+
+            if board_paused && started.elapsed() < Duration::from_millis(5) {
+                empty_quick_reads += 1;
+                std::thread::sleep(Duration::from_millis(10));
+                if empty_quick_reads >= 50 {
+                    empty_quick_reads = 0;
+                    let still_there = serialport::available_ports()
+                        .map(|ports| ports.iter().any(|port| port.port_name == thread_path))
+                        .unwrap_or(true);
+                    if !still_there {
+                        break Some("The board was unplugged.".to_string());
                     }
-                    break;
                 }
             }
+
+            let waited = pending_since.map(|since| since.elapsed()).unwrap_or_default();
+            if !pending.is_empty()
+                && (board_paused || waited >= Duration::from_millis(16) || pending.len() >= 16 * 1024)
+            {
+                let _ = events.emit(
+                    "serial-data",
+                    SerialData {
+                        id,
+                        data: std::mem::take(&mut pending),
+                    },
+                );
+                pending_since = None;
+            }
+        };
+
+        if let Some(reason) = failure {
+            if !thread_stop.load(Ordering::SeqCst) {
+                if !pending.is_empty() {
+                    let _ = events.emit("serial-data", SerialData { id, data: std::mem::take(&mut pending) });
+                }
+                let _ = events.emit("serial-closed", SerialClosed { id, reason });
+            }
+            // Let go of the port now: a handle kept open on an unplugged board can stop Windows
+            // from giving it back cleanly when it is plugged in again (or it comes back "busy").
+            let state = events.state::<SerialState>();
+            let lost = state.ports.lock().ok().and_then(|mut ports| ports.remove(&id));
+            drop(lost);
         }
     });
 
@@ -1177,15 +1304,20 @@ fn serial_open(
     Ok(id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn serial_write(state: State<'_, SerialState>, id: u32, data: Vec<u8>) -> Result<(), String> {
-    let mut ports = lock_ports(&state)?;
-    let open = ports.get_mut(&id).ok_or("The serial port is not open.")?;
-    open.port.write_all(&data).map_err(|error| error.to_string())?;
-    open.port.flush().map_err(|error| error.to_string())
+    // Written through a copy of the handle, outside the lock: a board that stops taking bytes
+    // (unplugged mid-upload) then holds up only this write, not every other port command.
+    let mut port = {
+        let ports = lock_ports(&state)?;
+        let open = ports.get(&id).ok_or("The serial port is not open.")?;
+        open.port.try_clone().map_err(|error| error.to_string())?
+    };
+    port.write_all(&data).map_err(|error| error.to_string())?;
+    port.flush().map_err(|error| error.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn serial_set_signals(
     state: State<'_, SerialState>,
     id: u32,
@@ -1207,7 +1339,7 @@ fn serial_set_signals(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn serial_close(state: State<'_, SerialState>, id: u32) -> Result<(), String> {
     let open = lock_ports(&state)?.remove(&id);
     if let Some(open) = open {
@@ -1217,7 +1349,7 @@ fn serial_close(state: State<'_, SerialState>, id: u32) -> Result<(), String> {
 }
 
 /// Called when the web page starts: a reloaded page has forgotten any port it opened before.
-#[tauri::command]
+#[tauri::command(async)]
 fn serial_close_all(state: State<'_, SerialState>) -> Result<(), String> {
     let all: Vec<OpenPort> = lock_ports(&state)?.drain().map(|(_, open)| open).collect();
     for open in all {

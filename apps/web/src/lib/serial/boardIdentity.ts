@@ -69,6 +69,41 @@ export function describeUsbBoard(info: UsbPortInfo): UsbBoardDescription {
   }
 }
 
+/**
+ * The line a port picker shows for a port, e.g. "ESP32 board" over "COM40 · Silicon Labs CP210x USB
+ * to UART Bridge". Windows names the USB chip, not the board: an Uno's own chip says "Arduino Uno",
+ * but an ESP32's CP210x or CH340 chip and a Pico running MicroPython ("USB Serial Device") do not.
+ * `projectFamily` is the board the learner is connecting, which settles what a CP210x/CH340 is.
+ */
+export function portPickerLabel(
+  port: UsbPortInfo & { path: string; label?: string },
+  projectFamily: UsbBoardFamily | null,
+): { title: string; detail: string } {
+  // Windows' own name, without the "(COM40)" it ends with (sometimes twice).
+  const windowsName = (port.label ?? '').replace(/(\s*\(COM\d+\))+\s*$/i, '').trim();
+  const detail = windowsName && windowsName !== port.path ? `${port.path} · ${windowsName}` : port.path;
+  const vendor = port.usbVendorId;
+  if (typeof vendor !== 'number') {
+    return { title: windowsName || port.path, detail: port.path === (windowsName || port.path) ? 'Serial port (Bluetooth or built in)' : detail };
+  }
+
+  const usbChip = vendor === 0x10c4 ? 'CP210x' : vendor === 0x1a86 ? 'CH340' : vendor === 0x0403 ? 'FTDI' : null;
+  let title: string;
+  if (usbChip && projectFamily === 'esp') {
+    title = `ESP32 board (${usbChip} USB chip)`;
+  } else if (usbChip && projectFamily === 'arduino' && vendor !== 0x10c4) {
+    title = `Arduino board (${usbChip} USB chip)`;
+  } else if (usbChip) {
+    title = `Board with a ${usbChip} USB chip${vendor === 0x1a86 ? ' (an Uno copy or an ESP32)' : vendor === 0x10c4 ? ' (often an ESP32)' : ''}`;
+  } else if (vendor === 0x2e8a && port.usbProductId === 0x0005) {
+    title = 'Raspberry Pi Pico (MicroPython)';
+  } else {
+    const described = describeUsbBoard(port).name;
+    title = described.charAt(0).toUpperCase() + described.slice(1);
+  }
+  return { title, detail };
+}
+
 export interface MicroPythonBanner {
   /** "v1.29.0" */
   version: string;
