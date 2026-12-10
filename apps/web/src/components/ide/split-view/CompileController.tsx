@@ -343,37 +343,41 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
 
     if (supportsDeviceFiles) {
       setIsCompiling(true);
-      if (webSerial.baudRate !== MICROPYTHON_BAUD_RATE) {
-        // Connected earlier at the terminal's speed: MicroPython only answers at 115200.
-        await webSerial.setBaudRate(MICROPYTHON_BAUD_RATE);
-      }
-      webSerial.addMessage('system', `Saving ${micropythonProjectFiles.length} file(s) on the ${currentBoard}...`);
-      // The board's replies while files are saved are not the program's output: keep them out of
-      // the Serial Monitor until the board restarts into main.py.
-      webSerial.setBoardOutputQuiet(true);
-      try {
-        await syncMicroPythonProjectToDevice();
-      } catch (error) {
-        const wrongBoard = /^WRONG_BOARD:(.*)$/.exec((error as Error).message);
-        if (wrongBoard) {
-          reportWrongBoard(wrongBoard[1]);
-          webSerial.addMessage('error', `Upload stopped before anything was saved on the ${wrongBoard[1]}. It is disconnected now: click Upload again and pick the ${currentBoard}.`);
-          await webSerial.disconnect();
-          return;
+      // One turn with the board: a Device panel request waits until the board has restarted, and
+      // one already running finishes (and restarts the board) before this upload starts.
+      await webSerial.runBoardTask(async () => {
+        if (webSerial.baudRate !== MICROPYTHON_BAUD_RATE) {
+          // Connected earlier at the terminal's speed: MicroPython only answers at 115200.
+          await webSerial.setBaudRate(MICROPYTHON_BAUD_RATE);
         }
-        webSerial.addMessage('error', `Upload failed: ${(error as Error).message}`);
-        if (picoFirmwareFor(currentBoard) && /did not answer/i.test((error as Error).message)) {
-          usePicoInstallStore.getState().openDialog('no-answer');
-        } else if (micropythonFirmwareFor(currentBoard) && /did not answer/i.test((error as Error).message)) {
-          webSerial.addMessage(
-            'system',
-            `A new ${currentBoard} usually has no MicroPython on it yet. Click Install MicroPython (in the Device panel on the right, or the Connection tab under the blocks), once per board, then Upload again.`,
-          );
+        webSerial.addMessage('system', `Saving ${micropythonProjectFiles.length} file(s) on the ${currentBoard}...`);
+        // The board's replies while files are saved are not the program's output: keep them out of
+        // the Serial Monitor until the board restarts into main.py.
+        webSerial.setBoardOutputQuiet(true);
+        try {
+          await syncMicroPythonProjectToDevice();
+        } catch (error) {
+          const wrongBoard = /^WRONG_BOARD:(.*)$/.exec((error as Error).message);
+          if (wrongBoard) {
+            reportWrongBoard(wrongBoard[1]);
+            webSerial.addMessage('error', `Upload stopped before anything was saved on the ${wrongBoard[1]}. It is disconnected now: click Upload again and pick the ${currentBoard}.`);
+            await webSerial.disconnect();
+            return;
+          }
+          webSerial.addMessage('error', `Upload failed: ${(error as Error).message}`);
+          if (picoFirmwareFor(currentBoard) && /did not answer/i.test((error as Error).message)) {
+            usePicoInstallStore.getState().openDialog('no-answer');
+          } else if (micropythonFirmwareFor(currentBoard) && /did not answer/i.test((error as Error).message)) {
+            webSerial.addMessage(
+              'system',
+              `A new ${currentBoard} usually has no MicroPython on it yet. Click Install MicroPython (in the Device panel on the right, or the Connection tab under the blocks), once per board, then Upload again.`,
+            );
+          }
+        } finally {
+          webSerial.setBoardOutputQuiet(false);
+          setIsCompiling(false);
         }
-      } finally {
-        webSerial.setBoardOutputQuiet(false);
-        setIsCompiling(false);
-      }
+      });
       return;
     }
 

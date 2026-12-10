@@ -10,7 +10,7 @@ export type { SerialMessage } from './web-serial/types';
 export function useWebSerial() {
   const { messages, addMessage, showPartialLine, clearMessages } = useSerialMessages();
   const transport = useSerialTransport({ addMessage, showPartialLine });
-  const { executeMicroPythonRaw, identifyMicroPythonBoard, restartMicroPython, runMicroPythonCommand } = useMicroPythonProtocol({
+  const { executeMicroPythonRaw, identifyMicroPythonBoard, restartMicroPython, runBoardTask, runMicroPythonCommand } = useMicroPythonProtocol({
     addMessage,
     transport,
   });
@@ -40,6 +40,7 @@ export function useWebSerial() {
     identifyMicroPythonBoard,
     restartMicroPython,
     runMicroPythonCommand,
+    runBoardTask,
     flashArduino,
     isInstallingMicroPython,
     installMicroPython,
@@ -63,6 +64,7 @@ export function useWebSerial() {
     messages,
     restartMicroPython,
     runMicroPythonCommand,
+    runBoardTask,
     transport.baudRate,
     transport.connect,
     transport.connectedBoard,

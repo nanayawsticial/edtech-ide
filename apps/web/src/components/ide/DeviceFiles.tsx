@@ -52,6 +52,7 @@ export default function DeviceFiles({ webSerial }: { webSerial: ReturnType<typeo
         isConnected,
         runMicroPythonCommand,
         restartMicroPython,
+        runBoardTask,
         setBoardOutputQuiet,
         addMessage,
         isFlashing,
@@ -85,7 +86,7 @@ export default function DeviceFiles({ webSerial }: { webSerial: ReturnType<typeo
      * Talking to the board through the raw REPL stops the learner's program (Ctrl-C). Keep that
      * exchange out of the Serial Monitor, then restart the board into main.py as Upload does.
      */
-    const withProgramPaused = useCallback(async <T,>(task: () => Promise<T>): Promise<T> => {
+    const withProgramPaused = useCallback(<T,>(task: () => Promise<T>): Promise<T> => runBoardTask(async () => {
         setBoardOutputQuiet(true);
         try {
             return await task();
@@ -99,7 +100,7 @@ export default function DeviceFiles({ webSerial }: { webSerial: ReturnType<typeo
                 setBoardOutputQuiet(false);
             }
         }
-    }, [addMessage, restartMicroPython, setBoardOutputQuiet]);
+    }), [addMessage, restartMicroPython, runBoardTask, setBoardOutputQuiet]);
 
     const fetchFiles = useCallback(async () => {
         if (!canTalkToBoard || busyRef.current) {
