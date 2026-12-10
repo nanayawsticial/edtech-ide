@@ -86,6 +86,8 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
   const showAllPortsNextRef = useRef(false);
   /** While true, what the board sends goes to the chunk listener only, not the Serial Monitor. */
   const quietRef = useRef(false);
+  /** The write in progress: the next one waits for it. */
+  const writeChainRef = useRef<Promise<void>>(Promise.resolve());
   /** Bumped by Connect and Disconnect: a wait for an unplugged board to come back then stops. */
   const reconnectTokenRef = useRef(0);
   /** Explains a power dip, crash or boot loop the board reports in its output. */
@@ -238,6 +240,9 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
       const info = port.getInfo();
       if (!isBoardUsbVendor(info.usbVendorId)) return false;
       const kind = describeUsbBoard(info).family;
+      // A Pico always says it is one (its own USB IDs); a CP210x or CH340 chip could be an ESP32
+      // or an Uno copy, so it is reused for those projects but never for a Pico project.
+      if (family === 'raspberry') return kind === 'raspberry';
       return !family || !kind || kind === family;
     });
     if (remembered.length === 1) {
@@ -270,6 +275,8 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
       await port.open({ baudRate: nextBaudRate });
 
       portRef.current = port;
+      // A write stuck on the last board (unplugged mid-write) must not hold up this one.
+      writeChainRef.current = Promise.resolve();
       baudRateRef.current = nextBaudRate;
       setBaudRateState(nextBaudRate);
       setIsConnected(true);
@@ -360,21 +367,26 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
     }
   }, [addMessage, isConnected, pauseDecodedReadPipeline, reopenPort, resumeDecodedReadPipeline]);
 
-  const writeBytes = useCallback(async (data: Uint8Array) => {
-    if (!portRef.current?.writable) {
-      addMessage('error', 'Port not writable or not connected.');
-      return;
-    }
+  const writeBytes = useCallback((data: Uint8Array) => {
+    // One write at a time: a second writer while the first holds the stream fails ("locked").
+    const run = writeChainRef.current.then(async () => {
+      if (!portRef.current?.writable) {
+        addMessage('error', 'Port not writable or not connected.');
+        return;
+      }
 
-    try {
-      const writer = portRef.current.writable.getWriter();
-      writerRef.current = writer;
-      await writer.write(data);
-      writer.releaseLock();
-      writerRef.current = null;
-    } catch (error) {
-      addMessage('error', `WriteBytes error: ${(error as Error).message}`);
-    }
+      try {
+        const writer = portRef.current.writable.getWriter();
+        writerRef.current = writer;
+        await writer.write(data);
+        writer.releaseLock();
+        writerRef.current = null;
+      } catch (error) {
+        addMessage('error', `WriteBytes error: ${(error as Error).message}`);
+      }
+    });
+    writeChainRef.current = run;
+    return run;
   }, [addMessage]);
 
   const writeText = useCallback(async (text: string, lineEnding: string = '\n') => {
@@ -459,6 +471,7 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
           return;
         }
         portRef.current = port;
+        writeChainRef.current = Promise.resolve();
         setIsConnected(true);
         await resumeDecodedReadPipeline();
         const board = describeUsbBoard(port.getInfo());
@@ -529,30 +542,30 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
   // built on it change every render too: the Device panel's file list then asked the board again
   // after every line the Serial Monitor showed, and each answer was another line (a loop that
   // flooded the board and the monitor).
-  return useMemo(() => ({
-    isConnected,
-    connectedBoard,
-    nameConnectedBoard,
-    setBoardOutputQuiet,
-    baudRate,
-    portRef,
-    readerRef,
-    writerRef,
-    textDecoderRef,
-    baudRateRef,
-    keepReadingRef,
-    pipeAbortControllerRef,
-    pipeToPromiseRef,
-    connect,
-    disconnect,
-    setBaudRate,
-    writeText,
-    writeBytes,
-    setChunkListener,
-    pauseDecodedReadPipeline,
-    resumeDecodedReadPipeline,
-    reopenPort,
-    restartEspBoard,
-    resetBoard,
-  }), [isConnected, connectedBoard, nameConnectedBoard, setBoardOutputQuiet, baudRate, connect, disconnect, setBaudRate, writeText, writeBytes, setChunkListener, pauseDecodedReadPipeline, resumeDecodedReadPipeline, reopenPort, restartEspBoard, resetBoard]);
+  return useMemo(() => ({
+    isConnected,
+    connectedBoard,
+    nameConnectedBoard,
+    setBoardOutputQuiet,
+    baudRate,
+    portRef,
+    readerRef,
+    writerRef,
+    textDecoderRef,
+    baudRateRef,
+    keepReadingRef,
+    pipeAbortControllerRef,
+    pipeToPromiseRef,
+    connect,
+    disconnect,
+    setBaudRate,
+    writeText,
+    writeBytes,
+    setChunkListener,
+    pauseDecodedReadPipeline,
+    resumeDecodedReadPipeline,
+    reopenPort,
+    restartEspBoard,
+    resetBoard,
+  }), [isConnected, connectedBoard, nameConnectedBoard, setBoardOutputQuiet, baudRate, connect, disconnect, setBaudRate, writeText, writeBytes, setChunkListener, pauseDecodedReadPipeline, resumeDecodedReadPipeline, reopenPort, restartEspBoard, resetBoard]);
 }
