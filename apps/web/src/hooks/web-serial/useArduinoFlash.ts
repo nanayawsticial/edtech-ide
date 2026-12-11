@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { parseIntelHex, uploadProgram } from '@/lib/serial/intelHex';
 import { createStkBridge, type StkBridge } from '@/lib/serial/stkBridge';
 import STK500 from 'stk500-esm';
 import type { SerialMessageSink } from './types';
@@ -132,7 +133,9 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the library types expect a Node stream
         const stk = new STK500(bridge.stream as any, { name: 'Arduino', baudRate: settings.baudRate, ...ATMEGA328P, timeout: 400 }, { quiet: true });
         let lastReported = -1;
-        await stk.bootload(hexData, (status, percentage) => {
+        // Our own HEX reader and page loop, not stk.bootload(): the library read only the first
+        // 8 KB of the program and never compared what it read back.
+        await uploadProgram(stk, parseIntelHex(hexData), ATMEGA328P.pageSize, (status, percentage) => {
           const step = Math.floor(percentage / 25) * 25;
           if (step > lastReported) {
             lastReported = step;
