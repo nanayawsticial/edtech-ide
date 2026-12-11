@@ -88,6 +88,120 @@ function lineLabel(message: SerialMessage) {
   }
 }
 
+/** How many lines dropped off the front between `cached` and `lines` (the smallest shift that lines them up). */
+function simulatedShift(cached: SerialMessage[], lines: string[]) {
+  for (let shift = 0; shift < cached.length; shift += 1) {
+    const overlap = Math.min(cached.length - shift, lines.length);
+    let matches = true;
+    for (let index = 0; index < overlap; index += 1) {
+      if (cached[shift + index].text !== lines[index]) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) return shift;
+  }
+  return cached.length;
+}
+
+/**
+ * Lines drawn in the monitor. The monitor keeps more (see useSerialMessages) for Copy and Save, but
+ * drawing thousands of lines makes every new one slow to show, and slows the whole computer down.
+ */
+const DRAWN_LINE_LIMIT = 1000;
+
+// Each line keeps one key for as long as it is shown. A key from its position would change for every
+// line once the oldest start dropping off, and the monitor would then rebuild all of them each time.
+const lineKeys = new WeakMap<SerialMessage, number>();
+let nextLineKey = 0;
+function lineKey(message: SerialMessage) {
+  let key = lineKeys.get(message);
+  if (key === undefined) {
+    key = nextLineKey;
+    nextLineKey += 1;
+    lineKeys.set(message, key);
+  }
+  return key;
+}
+
+/** One line of the monitor. Drawn again only when the line itself or a display setting changes. */
+const MonitorLine = React.memo(function MonitorLine({
+  message,
+  timestamps,
+  hex,
+}: {
+  message: SerialMessage;
+  timestamps: boolean;
+  hex: boolean;
+}) {
+  const tone =
+    message.type === 'error'
+      ? 'text-rose-300'
+      : message.type === 'system'
+        ? 'text-sky-300/80 italic'
+        : message.type === 'sent'
+          ? 'text-emerald-300'
+          : message.source === 'simulation'
+            ? 'text-violet-200'
+            : '';
+  const label = lineLabel(message);
+  return (
+    <div className={`whitespace-pre-wrap break-all ${tone}`} data-line-type={message.type}>
+      {timestamps && message.source !== 'simulation' ? (
+        <span className="mr-2 select-none text-[var(--ui-color-text-soft)]">{formatTime(message.timestamp)}</span>
+      ) : null}
+      {label ? <span className="select-none opacity-70">{label}</span> : null}
+      {hex && message.type === 'app' ? toHex(message.text) : message.text}
+    </div>
+  );
+});
+
+/** Lines per block of the monitor (see MonitorBlock). */
+const BLOCK_SIZE = 100;
+
+/**
+ * Splits the lines into blocks of up to BLOCK_SIZE by their keys, so a line stays in the same block
+ * as long as it is shown: new lines change only the last block, and old ones dropping off only the first.
+ */
+function splitIntoBlocks(messages: SerialMessage[]) {
+  const blocks: { key: string; messages: SerialMessage[] }[] = [];
+  // A group can come back after another (a line shown late, after a search): it then gets its own key.
+  const seen = new Map<number, number>();
+  let currentGroup = -1;
+  for (const message of messages) {
+    const group = Math.floor(lineKey(message) / BLOCK_SIZE);
+    if (group !== currentGroup || blocks.length === 0) {
+      const repeat = seen.get(group) ?? 0;
+      seen.set(group, repeat + 1);
+      blocks.push({ key: `${group}-${repeat}`, messages: [] });
+      currentGroup = group;
+    }
+    blocks[blocks.length - 1].messages.push(message);
+  }
+  return blocks;
+}
+
+/**
+ * A block of lines. Drawn again only when one of its own lines changes, so a new line costs the same
+ * whether the monitor shows ten lines or a thousand.
+ */
+const MonitorBlock = React.memo(
+  function MonitorBlock({ messages, timestamps, hex }: { messages: SerialMessage[]; timestamps: boolean; hex: boolean }) {
+    return (
+      <>
+        {messages.map((message) => (
+          <MonitorLine key={lineKey(message)} message={message} timestamps={timestamps} hex={hex} />
+        ))}
+      </>
+    );
+  },
+  (previous, next) =>
+    previous.timestamps === next.timestamps &&
+    previous.hex === next.hex &&
+    previous.messages.length === next.messages.length &&
+    previous.messages.every((message, index) => message === next.messages[index]),
+);
+
 const toolbarButton =
   'inline-flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ui-color-text-muted)] transition-colors hover:bg-white/[0.06] hover:text-[var(--ui-color-text)] disabled:opacity-40';
 const toggleOn = 'bg-[color:var(--ui-color-primary)]/18 text-[var(--ui-color-text)]';
@@ -125,12 +239,17 @@ export default function ConsolePanel({
   }, []);
 
   // What the simulated board prints, as messages that keep their identity from one render to the
-  // next (the plotter counts each message once, by identity).
+  // next (the plotter counts each message once, by identity, and the monitor redraws only new lines).
+  // Once the store is full, each new line pushes the oldest off the front, so the cached messages are
+  // matched up after that shift rather than by position.
   const simulatedCacheRef = useRef<SerialMessage[]>([]);
   const simulatedMessages = useMemo(() => {
     const cache = simulatedCacheRef.current;
+    const shift = simulatedShift(cache, simulatedLines);
     const next = simulatedLines.map((text, index) =>
-      cache[index]?.text === text ? cache[index] : { type: 'app' as const, text, timestamp: index, source: 'simulation' as const },
+      cache[shift + index]?.text === text
+        ? cache[shift + index]
+        : { type: 'app' as const, text, timestamp: index, source: 'simulation' as const },
     );
     simulatedCacheRef.current = next;
     return next;
@@ -155,6 +274,13 @@ export default function ConsolePanel({
       return !query || message.text.toLowerCase().includes(query);
     });
   }, [search, settings.showAppMessages, shownSource]);
+  const drawnMessages = useMemo(
+    () => (visibleMessages.length > DRAWN_LINE_LIMIT ? visibleMessages.slice(-DRAWN_LINE_LIMIT) : visibleMessages),
+    [visibleMessages],
+  );
+  const hiddenLineCount = visibleMessages.length - drawnMessages.length;
+  const drawnBlocks = useMemo(() => splitIntoBlocks(drawnMessages), [drawnMessages]);
+
 
   // Auto-scroll follows new lines; scrolling up to read stops it until "Jump to latest".
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -448,27 +574,16 @@ export default function ConsolePanel({
                 </div>
               </div>
             ) : (
-              visibleMessages.map((message, index) => {
-                const tone =
-                  message.type === 'error'
-                    ? 'text-rose-300'
-                    : message.type === 'system'
-                      ? 'text-sky-300/80 italic'
-                      : message.type === 'sent'
-                        ? 'text-emerald-300'
-                        : message.source === 'simulation'
-                          ? 'text-violet-200'
-                          : '';
-                return (
-                  <div key={`${message.timestamp}-${index}`} className={`whitespace-pre-wrap break-all ${tone}`} data-line-type={message.type}>
-                    {settings.timestamps && message.source !== 'simulation' ? (
-                      <span className="mr-2 select-none text-[var(--ui-color-text-soft)]">{formatTime(message.timestamp)}</span>
-                    ) : null}
-                    {lineLabel(message) ? <span className="select-none opacity-70">{lineLabel(message)}</span> : null}
-                    {settings.hex && message.type === 'app' ? toHex(message.text) : message.text}
-                  </div>
-                );
-              })
+              <>
+                {hiddenLineCount > 0 ? (
+                  <p className="mb-1 select-none font-sans text-[11px] text-[var(--ui-color-text-soft)]" data-testid="serial-earlier-lines">
+                    {hiddenLineCount.toLocaleString()} earlier {hiddenLineCount === 1 ? 'line is' : 'lines are'} not shown here. Copy and Save include them.
+                  </p>
+                ) : null}
+                {drawnBlocks.map((block) => (
+                  <MonitorBlock key={block.key} messages={block.messages} timestamps={settings.timestamps} hex={settings.hex} />
+                ))}
+              </>
             )}
           </div>
 
