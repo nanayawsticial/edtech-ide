@@ -41,6 +41,8 @@ const STK500_BOARDS: Record<string, BootloaderSettings[]> = {
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** How long a just-uploaded program may stay silent before the monitor says that is normal. */
 const QUIET_PROGRAM_NOTICE_MS = 4000;
+/** After avrdude: how long to wait for the program's first output before restarting it ourselves. */
+const RESTART_WAIT_MS = 2000;
 
 interface AvrFlashOutcome {
   success: boolean;
@@ -226,6 +228,9 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
             return true;
           } catch (error) {
             lastError = error as Error;
+            // avrdude could not open the port (another program has it, or the board is unplugged) or is
+            // missing: another try would only fail the same way, under a misleading "No answer yet".
+            if (avrdudePath && /cannot open port|not installed/i.test(lastError.message)) break;
           }
         }
 
@@ -237,6 +242,7 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
         // Back to the Serial Monitor at the learner's baud rate.
         try {
           if (transport.portRef.current) {
+            const reopenedAt = Date.now();
             // After avrdude, Windows can take a moment to hand the port back.
             for (let tries = avrdudePath ? 8 : 1; ; tries -= 1) {
               try {
@@ -249,23 +255,35 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
             }
             await transport.resumeDecodedReadPipeline();
             if (uploaded) {
-              // The program starts the moment the upload ends, while the port is still at the upload
-              // speed: what setup() prints first arrives garbled or not at all. Restart it now that
-              // the monitor listens at the right speed, as the Arduino IDE's Serial Monitor does.
+              addMessage('system', `Your program is running on the ${board}. What it prints appears below.`);
+              // The program starts the moment the upload ends, while the monitor is not listening at its
+              // speed: what setup() prints first arrives garbled or not at all. Restart it now that the
+              // monitor listens, as the Arduino IDE's Serial Monitor does. After avrdude, reopening the
+              // port usually restarts the board already: then a second restart would run setup() twice
+              // (its first lines cut off), so it only happens if the program has said nothing yet.
+              let restart = true;
+              if (avrdudePath) {
+                const deadline = Date.now() + RESTART_WAIT_MS;
+                while (Date.now() < deadline && transport.lastBoardOutputAtRef.current < reopenedAt) {
+                  await sleep(100);
+                }
+                restart = transport.lastBoardOutputAtRef.current < reopenedAt;
+              }
               const port = transport.portRef.current as SerialPort & {
                 setSignals?: (signals: { dataTerminalReady: boolean; requestToSend: boolean }) => Promise<void>;
               };
-              try {
-                await port.setSignals?.({ dataTerminalReady: false, requestToSend: false });
-                await sleep(100);
-                await port.setSignals?.({ dataTerminalReady: true, requestToSend: true });
-              } catch {
-                // The program still runs; only its first lines may be missing.
+              if (restart) {
+                try {
+                  await port.setSignals?.({ dataTerminalReady: false, requestToSend: false });
+                  await sleep(100);
+                  await port.setSignals?.({ dataTerminalReady: true, requestToSend: true });
+                } catch {
+                  // The program still runs; only its first lines may be missing.
+                }
               }
-              addMessage('system', `Your program is running on the ${board}. What it prints appears below.`);
               // A program that prints nothing (or only when a button, sensor or remote is used) left the
               // monitor looking stuck after "Done uploading": say that this is normal.
-              const runningSince = Date.now();
+              const runningSince = restart ? Date.now() : reopenedAt;
               const portAfterUpload = transport.portRef.current;
               setTimeout(() => {
                 if (transport.portRef.current !== portAfterUpload || transport.lastBoardOutputAtRef.current >= runningSince) return;
