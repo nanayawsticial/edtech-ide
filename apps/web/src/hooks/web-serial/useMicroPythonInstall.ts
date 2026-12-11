@@ -436,7 +436,7 @@ export function useMicroPythonInstall({ addMessage, transport }: UseMicroPythonI
         `This board has a ${chip} chip, but the program was built for the original ESP32. Check the board picked in the board menu.`,
     });
     if (written) {
-      addMessage('system', `Upload complete. The ${board} restarted and is running your program; what it prints comes next.`);
+      addMessage('system', `Done uploading. The ${board} restarted and is running your program; what it prints comes next.`);
     }
     return written;
   }, [addMessage, writeImage]);
