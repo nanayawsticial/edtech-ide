@@ -1,5 +1,7 @@
 import { useCallback, useState } from 'react';
+import { desktopErrorMessage, desktopInvoke, desktopListen, isDesktopApp } from '@/lib/desktop/runtime';
 import { parseIntelHex, uploadProgram } from '@/lib/serial/intelHex';
+import { avrdudeProblem, explainUploadError } from '@/lib/serial/uploadErrors';
 import { createStkBridge, type StkBridge } from '@/lib/serial/stkBridge';
 import STK500 from 'stk500-esm';
 import type { SerialMessageSink } from './types';
@@ -40,18 +42,14 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** How long a just-uploaded program may stay silent before the monitor says that is normal. */
 const QUIET_PROGRAM_NOTICE_MS = 4000;
 
-/** Turns uploader errors into something a learner can act on. */
-export function explainUploadError(message: string, board: string) {
-  if (/Sync failed|receiveData timeout|timeout/i.test(message)) {
-    return `The ${board} did not answer. Check that the USB cable is plugged in firmly (some cables only charge), that you picked the right port, that the board chosen in the app matches the real board, and that no other program such as the Arduino IDE has the board open. Then try Upload again.`;
-  }
-  if (/Failed to open|Access denied|busy|in use|NetworkError/i.test(message)) {
-    return 'The board is busy. Close any other program that might be using it (the Arduino IDE Serial Monitor, another browser tab), unplug the board, plug it back in, and try again.';
-  }
-  if (/disappeared|disconnected|not ready/i.test(message)) {
-    return 'The board was unplugged or stopped responding during the upload. Plug it back in, connect again, and retry.';
-  }
-  return `The upload did not finish (${message}). Unplug the board, plug it back in, and try again.`;
+interface AvrFlashOutcome {
+  success: boolean;
+  log: string;
+}
+
+interface AvrFlashProgress {
+  phase: 'connecting' | 'writing' | 'verifying' | 'done';
+  percent: number;
 }
 
 export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOptions) {
@@ -154,6 +152,42 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
     [addMessage, transport]
   );
 
+  /**
+   * Desktop app: avrdude (installed with the Arduino AVR tools, what the Arduino IDE runs) opens the
+   * port itself, restarts the board, writes the program and reads it all back. The app's own handle
+   * on the port must be closed first. Progress shows as the same messages as the browser's uploader.
+   */
+  const flashWithAvrdude = useCallback(
+    async (hexData: string, settings: BootloaderSettings, path: string) => {
+      let lastReported = -1;
+      const report = (status: string, percentage: number) => {
+        const step = Math.floor(percentage / 25) * 25;
+        if (step > lastReported) {
+          lastReported = step;
+          addMessage('system', `Upload progress: ${status} ${step}%`);
+        }
+      };
+      const stopListening = await desktopListen<AvrFlashProgress>('avr-flash-progress', ({ phase, percent }) => {
+        if (phase === 'connecting') report('Syncing', 0);
+        else if (phase === 'writing') report('Uploading', percent / 2);
+        else if (phase === 'verifying') report('Verifying', 50 + percent * 0.45);
+      });
+      try {
+        let outcome: AvrFlashOutcome;
+        try {
+          outcome = await desktopInvoke<AvrFlashOutcome>('avr_flash', { path, hex: hexData, baudRate: settings.baudRate });
+        } catch (error) {
+          throw new Error(desktopErrorMessage(error, 'The upload could not start.'));
+        }
+        if (!outcome.success) throw new Error(avrdudeProblem(outcome.log));
+        report('Complete', 100);
+      } finally {
+        stopListening();
+      }
+    },
+    [addMessage]
+  );
+
   /** Uploads a compiled program. Returns true when the board accepted it. */
   const flashArduino = useCallback(
     async (hexData: string, board = 'Arduino Uno') => {
@@ -161,10 +195,14 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
         return false;
       }
 
-      if (!transport.portRef.current) {
+      const port = transport.portRef.current;
+      if (!port) {
         addMessage('error', 'Cannot upload: no board is connected.');
         return false;
       }
+      // The desktop app runs avrdude; the browser uses its own STK500 code (flashOnce).
+      const nativePath = (port as unknown as { nativePath?: string }).nativePath;
+      const avrdudePath = isDesktopApp() && nativePath ? nativePath : null;
 
       const attempts = STK500_BOARDS[board] ?? STK500_BOARDS['Arduino Uno'];
       let lastError: Error | null = null;
@@ -175,12 +213,14 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
       await transport.pauseDecodedReadPipeline();
 
       try {
+        if (avrdudePath) await port.close();
         for (const settings of attempts) {
           try {
             if (settings.label) {
               addMessage('system', settings.label === 'second try' ? 'No answer yet. Resetting the board and trying once more...' : `Trying again for a board with the ${settings.label} (${settings.baudRate} baud)...`);
             }
-            await flashOnce(hexData, settings);
+            if (avrdudePath) await flashWithAvrdude(hexData, settings, avrdudePath);
+            else await flashOnce(hexData, settings);
             addMessage('system', 'Done uploading.');
             uploaded = true;
             return true;
@@ -197,7 +237,16 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
         // Back to the Serial Monitor at the learner's baud rate.
         try {
           if (transport.portRef.current) {
-            await transport.reopenPort(transport.baudRateRef.current);
+            // After avrdude, Windows can take a moment to hand the port back.
+            for (let tries = avrdudePath ? 8 : 1; ; tries -= 1) {
+              try {
+                await transport.reopenPort(transport.baudRateRef.current);
+                break;
+              } catch (error) {
+                if (tries <= 1) throw error;
+                await sleep(400);
+              }
+            }
             await transport.resumeDecodedReadPipeline();
             if (uploaded) {
               // The program starts the moment the upload ends, while the port is still at the upload
@@ -233,7 +282,7 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
         setIsFlashing(false);
       }
     },
-    [addMessage, flashOnce, transport]
+    [addMessage, flashOnce, flashWithAvrdude, transport]
   );
 
   return {

@@ -7,6 +7,8 @@
 //                                   bundled download cache when present)
 //   compile_sketch                  arduino-cli compile -> .hex
 //   esp32_flash                     writes an ESP32 program with the tools pack's esptool
+//   avr_flash                       writes an Uno/Nano program with avrdude (installed with the
+//                                   Arduino AVR tools, what the Arduino IDE runs)
 //   uf2_drives / uf2_install        a Pico in install mode, and copying MicroPython onto it
 //   usb_boards_without_driver       boards Windows has no driver for (no COM port)
 //   arduino_cli_json                arduino-cli lib list/search/install/uninstall
@@ -701,7 +703,7 @@ async fn compile_sketch(
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FlashProgress {
-    /// "connecting", "writing" or "done".
+    /// "connecting", "writing", "slower" (esptool) or "verifying" (avrdude), and "done".
     phase: String,
     percent: u32,
 }
@@ -784,18 +786,8 @@ fn flash_blocking(app: &AppHandle, job: &FlashJob) -> Result<FlashOutcome, Strin
     let esptool = esptool_path(app)?;
     let image = hex_to_bytes(image_hex).ok_or("The compiled program could not be read.")?;
 
-    // esptool must have the port to itself: release it if this app still holds it.
-    {
-        let state = app.state::<SerialState>();
-        let held: Vec<OpenPort> = {
-            let mut ports = lock_ports(&state)?;
-            let ids: Vec<u32> = ports.iter().filter(|(_, open)| open.path == path).map(|(id, _)| *id).collect();
-            ids.into_iter().filter_map(|id| ports.remove(&id)).collect()
-        };
-        for open in held {
-            open.shut();
-        }
-    }
+    // esptool must have the port to itself.
+    release_held_port(app, path)?;
 
     let file = std::env::temp_dir().join(format!("sticial-esp32-{}.bin", std::process::id()));
     fs::write(&file, &image).map_err(|error| format!("Could not prepare the upload: {error}"))?;
@@ -824,6 +816,20 @@ fn flash_blocking(app: &AppHandle, job: &FlashJob) -> Result<FlashOutcome, Strin
     let _ = fs::remove_file(&file);
     let _ = app.emit("esp32-flash-progress", FlashProgress { phase: "done".into(), percent: 100 });
     outcome
+}
+
+/// Closes `path` if this app still holds it, so an upload tool (esptool, avrdude) can open it.
+fn release_held_port(app: &AppHandle, path: &str) -> Result<(), String> {
+    let state = app.state::<SerialState>();
+    let held: Vec<OpenPort> = {
+        let mut ports = lock_ports(&state)?;
+        let ids: Vec<u32> = ports.iter().filter(|(_, open)| open.path == path).map(|(id, _)| *id).collect();
+        ids.into_iter().filter_map(|id| ports.remove(&id)).collect()
+    };
+    for open in held {
+        open.shut();
+    }
+    Ok(())
 }
 
 /// Waits (up to `limit`) until `path` is listed again, for a board that dropped off USB for a moment.
@@ -948,6 +954,176 @@ async fn esp32_flash(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+// ---------------------------------------------------------------------------------------------
+// Arduino Uno / Nano upload with avrdude
+// ---------------------------------------------------------------------------------------------
+//
+// avrdude is the uploader the Arduino IDE runs. It comes with the Arduino AVR tools the app
+// installs to compile (arduino:avr), so it is there whenever a compile worked. The browser keeps
+// its own STK500 code (stk500-esm and apps/web/src/lib/serial/intelHex.ts); in this app avrdude
+// opens the port itself, restarts the board through DTR, writes every page and reads every page back.
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AvrFlashOutcome {
+    success: bool,
+    /// avrdude's messages, for the error message when it fails.
+    log: String,
+}
+
+/// avrdude.exe and its avrdude.conf from the app's Arduino AVR tools (the newest version folder).
+fn avrdude_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
+    let root = arduino_data_dir(app)?
+        .join("packages")
+        .join("arduino")
+        .join("tools")
+        .join("avrdude");
+    let mut found: Vec<(PathBuf, PathBuf)> = fs::read_dir(&root)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| {
+                    let dir = entry.path();
+                    (dir.join("bin").join("avrdude.exe"), dir.join("etc").join("avrdude.conf"))
+                })
+                .filter(|(exe, conf)| exe.exists() && conf.exists())
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found.pop().ok_or_else(|| {
+        "The Arduino upload tool (avrdude) is not installed yet. Click Verify once to install the Arduino tools, then Upload.".to_string()
+    })
+}
+
+/// Writes a compiled Uno/Nano program (Intel HEX text) to the board on `path` at the bootloader's
+/// speed: 115200, or 57600 for a Nano with the old bootloader. Progress goes out as
+/// avr-flash-progress events: "connecting", then "writing" and "verifying" with a percentage, then "done".
+#[tauri::command]
+async fn avr_flash(app: AppHandle, path: String, hex: String, baud_rate: u32) -> Result<AvrFlashOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || avr_flash_blocking(&app, &path, &hex, baud_rate))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn avr_flash_blocking(app: &AppHandle, path: &str, hex: &str, baud_rate: u32) -> Result<AvrFlashOutcome, String> {
+    if !matches!(baud_rate, 115200 | 57600) {
+        return Err("Unsupported upload speed.".into());
+    }
+    if !hex.trim_start().starts_with(':') {
+        return Err("The compiled program could not be read.".into());
+    }
+    let (avrdude, conf) = avrdude_paths(app)?;
+
+    // avrdude must have the port to itself.
+    release_held_port(app, path)?;
+
+    let file = std::env::temp_dir().join(format!("sticial-avr-{}.hex", std::process::id()));
+    fs::write(&file, hex).map_err(|error| format!("Could not prepare the upload: {error}"))?;
+    let _ = app.emit("avr-flash-progress", FlashProgress { phase: "connecting".into(), percent: 0 });
+    let outcome = run_avrdude(app, &avrdude, &conf, path, baud_rate, &file);
+    let _ = fs::remove_file(&file);
+    let _ = app.emit("avr-flash-progress", FlashProgress { phase: "done".into(), percent: 100 });
+    outcome
+}
+
+/// One avrdude run. Its progress bars ("Writing | ####... | 100% 1.22s", then "Reading | ..." for
+/// the read-back) arrive on stderr one # at a time, 50 to a bar.
+fn run_avrdude(
+    app: &AppHandle,
+    avrdude: &Path,
+    conf: &Path,
+    path: &str,
+    baud_rate: u32,
+    file: &Path,
+) -> Result<AvrFlashOutcome, String> {
+    let baud = baud_rate.to_string();
+    let mut command = Command::new(avrdude);
+    command
+        .arg("-C")
+        .arg(conf)
+        // The Arduino IDE's settings for an Uno or Nano: ATmega328P, the "arduino" (Optiboot,
+        // STK500v1) programmer, no chip erase (-D: the bootloader rewrites each page). Unlike the
+        // IDE's default (-V), the program is read back and compared.
+        .args(["-p", "atmega328p", "-c", "arduino", "-P", path, "-b", baud.as_str(), "-D", "-U"])
+        .arg(format!("flash:w:{}:i", file.display()))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Could not start avrdude: {error}"))?;
+
+    // stdout on its own thread, so neither pipe can fill up and stall avrdude.
+    let stdout_reader = child.stdout.take().map(|mut stdout| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = stdout.read_to_string(&mut text);
+            text
+        })
+    });
+
+    let mut log = String::new();
+    if let Some(mut stderr) = child.stderr.take() {
+        let mut buffer = [0u8; 256];
+        let mut line = String::new();
+        // The bar being drawn ("writing" or "verifying") and how many of its 50 marks have arrived.
+        let mut bar: Option<&'static str> = None;
+        let mut marks = 0u32;
+        let mut last_reported = u32::MAX;
+        let mut wrote = false;
+        loop {
+            let count = match stderr.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => count,
+            };
+            for ch in String::from_utf8_lossy(&buffer[..count]).chars() {
+                log.push(ch);
+                if ch == '\r' || ch == '\n' {
+                    line.clear();
+                    bar = None;
+                    continue;
+                }
+                line.push(ch);
+                match bar {
+                    Some(phase) => {
+                        if ch == '#' {
+                            marks += 1;
+                            let step = (marks * 2).min(100) / 10 * 10;
+                            if step != last_reported {
+                                last_reported = step;
+                                let _ = app.emit("avr-flash-progress", FlashProgress { phase: phase.into(), percent: step });
+                            }
+                        }
+                    }
+                    None => {
+                        if line.ends_with("Writing |") {
+                            bar = Some("writing");
+                            wrote = true;
+                        } else if wrote && line.ends_with("Reading |") {
+                            bar = Some("verifying");
+                        }
+                        if bar.is_some() {
+                            marks = 0;
+                            last_reported = u32::MAX;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let status = child.wait().map_err(|error| error.to_string())?;
+    if let Some(reader) = stdout_reader {
+        if let Ok(text) = reader.join() {
+            log.push_str(&text);
+        }
+    }
+    Ok(AvrFlashOutcome { success: status.success(), log })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1418,6 +1594,7 @@ fn main() {
             ensure_arduino_core,
             compile_sketch,
             esp32_flash,
+            avr_flash,
             uf2_drives,
             uf2_install,
             usb_boards_without_driver,
