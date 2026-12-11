@@ -18,6 +18,8 @@ interface UseMicroPythonProtocolOptions {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Longest wait for the exchange before; uploads of big projects take well under this. */
+const BOARD_TASK_WAIT_LIMIT_MS = 60000;
 
 /**
  * Code goes to the raw REPL in pieces of this size, with a short gap between them (as Espressif's
@@ -204,10 +206,25 @@ export function useMicroPythonProtocol({ addMessage, transport }: UseMicroPython
     return run;
   }, [runCommandNow]);
 
+  /**
+   * A whole exchange with the board (stop the program, commands, restart) with no other exchange in
+   * between: the Device panel listing files during an upload restarted the board halfway through
+   * the upload and turned the monitor back on while the upload's replies were still coming.
+   */
+  const boardTaskChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const runBoardTask = useCallback(<T>(task: () => Promise<T>): Promise<T> => {
+    // A task stuck on a board that went away must not block every later one.
+    const before = Promise.race([boardTaskChainRef.current, sleep(BOARD_TASK_WAIT_LIMIT_MS)]);
+    const run = before.then(task);
+    boardTaskChainRef.current = run.catch(() => undefined);
+    return run;
+  }, []);
+
   return {
     executeMicroPythonRaw,
     identifyMicroPythonBoard,
     restartMicroPython,
     runMicroPythonCommand,
+    runBoardTask,
   };
 }
