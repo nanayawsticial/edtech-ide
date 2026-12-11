@@ -228,7 +228,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
 
       if (res.ok && data?.success) {
         clearCompileFeedback();
-        webSerial.addMessage('system', 'Compilation successful.');
+        webSerial.addMessage('system', 'Done compiling.');
         const lines = (data.log || '').split('\n').filter((line) => line.trim().length > 0);
         lines.forEach((line) => webSerial.addMessage('app', line));
       } else {
@@ -395,7 +395,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
 
       if (res.ok && data?.success && boardConfig?.uploadTransport === 'esptool' && data?.binHex) {
         clearCompileFeedback();
-        webSerial.addMessage('system', 'Compilation successful. Starting upload...');
+        webSerial.addMessage('system', 'Done compiling.');
         const uploaded = await webSerial.flashEspProgram(data.binHex, data.binAddress ?? 0, currentBoard);
         if (uploaded) {
           // A fresh connection, as after installing MicroPython: the old one reads nothing back.
@@ -404,7 +404,7 @@ export function useCompileFlow(webSerial: WebSerialController): CompileControlle
         }
       } else if (res.ok && data?.success && data?.hex) {
         clearCompileFeedback();
-        webSerial.addMessage('system', 'Compilation successful. Starting upload...');
+        webSerial.addMessage('system', 'Done compiling.');
         await webSerial.flashArduino(data.hex, currentBoard);
       } else {
         const message = data?.error || (res.ok ? 'Compilation failed. Upload aborted.' : `Compiler API error (status ${res.status}).`);

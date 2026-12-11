@@ -30,6 +30,8 @@ export interface SerialTransportController {
   writerRef: MutableRefObject<WritableStreamDefaultWriter<Uint8Array> | null>;
   textDecoderRef: MutableRefObject<TextDecoderStream | null>;
   baudRateRef: MutableRefObject<number>;
+  /** When the board last sent anything for the Serial Monitor (Date.now()), 0 if never. */
+  lastBoardOutputAtRef: MutableRefObject<number>;
   keepReadingRef: MutableRefObject<boolean>;
   pipeAbortControllerRef: MutableRefObject<AbortController | null>;
   pipeToPromiseRef: MutableRefObject<Promise<void> | null>;
@@ -86,6 +88,7 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
   const showAllPortsNextRef = useRef(false);
   /** While true, what the board sends goes to the chunk listener only, not the Serial Monitor. */
   const quietRef = useRef(false);
+  const lastBoardOutputAtRef = useRef(0);
   /** The write in progress: the next one waits for it. */
   const writeChainRef = useRef<Promise<void>>(Promise.resolve());
   /** Bumped by Connect and Disconnect: a wait for an unplugged board to come back then stops. */
@@ -120,6 +123,7 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
           continue;
         }
 
+        lastBoardOutputAtRef.current = Date.now();
         lineBuffer += value;
         const lines = lineBuffer.split('\n');
         lineBuffer = lines.pop() ?? '';
@@ -553,6 +557,7 @@ export function useSerialTransport({ addMessage, showPartialLine }: UseSerialTra
     writerRef,
     textDecoderRef,
     baudRateRef,
+    lastBoardOutputAtRef,
     keepReadingRef,
     pipeAbortControllerRef,
     pipeToPromiseRef,

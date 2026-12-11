@@ -10,6 +10,7 @@ interface UseArduinoFlashOptions {
     SerialTransportController,
     | 'portRef'
     | 'baudRateRef'
+    | 'lastBoardOutputAtRef'
     | 'pauseDecodedReadPipeline'
     | 'resumeDecodedReadPipeline'
     | 'reopenPort'
@@ -35,6 +36,8 @@ const STK500_BOARDS: Record<string, BootloaderSettings[]> = {
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** How long a just-uploaded program may stay silent before the monitor says that is normal. */
+const QUIET_PROGRAM_NOTICE_MS = 4000;
 
 /** Turns uploader errors into something a learner can act on. */
 export function explainUploadError(message: string, board: string) {
@@ -175,7 +178,7 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
               addMessage('system', settings.label === 'second try' ? 'No answer yet. Resetting the board and trying once more...' : `Trying again for a board with the ${settings.label} (${settings.baudRate} baud)...`);
             }
             await flashOnce(hexData, settings);
-            addMessage('system', 'Upload complete. The board is restarting with your program.');
+            addMessage('system', 'Done uploading.');
             uploaded = true;
             return true;
           } catch (error) {
@@ -207,6 +210,18 @@ export function useArduinoFlash({ addMessage, transport }: UseArduinoFlashOption
               } catch {
                 // The program still runs; only its first lines may be missing.
               }
+              addMessage('system', `Your program is running on the ${board}. What it prints appears below.`);
+              // A program that prints nothing (or only when a button, sensor or remote is used) left the
+              // monitor looking stuck after "Done uploading": say that this is normal.
+              const runningSince = Date.now();
+              const portAfterUpload = transport.portRef.current;
+              setTimeout(() => {
+                if (transport.portRef.current !== portAfterUpload || transport.lastBoardOutputAtRef.current >= runningSince) return;
+                addMessage(
+                  'system',
+                  `Nothing printed yet. That is normal if your program only prints when something happens (a button, a sensor, a remote) or does not use Serial. If it should print, check that its Serial.begin() speed matches Baud above (${transport.baudRateRef.current}).`,
+                );
+              }, QUIET_PROGRAM_NOTICE_MS);
             }
           }
         } catch {
